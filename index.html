@@ -1414,7 +1414,7 @@ footer{margin-top:14px;padding-top:10px}
 指标：<span id="vk-ind">—</span>　|　
 取数与引导：<code>viewer/</code>　|　
 独立行情看图 · 图表引擎摘录自 <code>model/chart_engine.js</code>　|　
-生成：2026-11-28 12:49
+生成：2026-12-03 20:08
 </div>
 </footer>
 
@@ -2399,7 +2399,7 @@ footer{margin-top:14px;padding-top:10px}
   function rAt(y) { return vOf('rsi', y); }
 
   function clampView() {
-    st.count = Math.round(clamp(st.count, 20, N));
+    st.count = Math.round(clamp(st.count, Math.min(20, N), N));
     /* 完全自由的横向平移（与 TradingView 一致）：
          · 向左：允许最多【半屏】留白（start 可到 -count/2）。
            ★ 2026-11-15 从"下限 0"放宽：「前往到」要求任何一根都能居中，
@@ -4602,7 +4602,7 @@ footer{margin-top:14px;padding-top:10px}
 
     if (opts.lockRatio) {
       var c0 = st.count;
-      var c1 = Math.round(clamp(c0 * factor, 20, N));
+      var c1 = Math.round(clamp(c0 * factor, Math.min(20, N), N));
       if (c1 !== c0) {
         var k = c1 / c0;
         var baseR = st.priceLock || autoPriceRange();
@@ -4652,7 +4652,7 @@ footer{margin-top:14px;padding-top:10px}
     }
     /* opts.baseCount：双指缩放传入第一帧的根数，factor 是"相对第一帧"的总比例 */
     var baseC = (opts.baseCount > 0) ? opts.baseCount : st.count;
-    var nc = Math.round(clamp(baseC * factor, 20, N));
+    var nc = Math.round(clamp(baseC * factor, Math.min(20, N), N));
     st.count = nc;
     st.start = iCursor - frac * nc;
     clampView(); draw();
@@ -6546,7 +6546,7 @@ footer{margin-top:14px;padding-top:10px}
   }
   function zoom(f) {
     var c = st.start + st.count / 2;
-    st.count = Math.round(clamp(st.count * f, 20, N));
+    st.count = Math.round(clamp(st.count * f, Math.min(20, N), N));
     st.start = c - st.count / 2;
     clampView(); draw();
   }
@@ -7011,7 +7011,7 @@ footer{margin-top:14px;padding-top:10px}
            clampView 的下限是 -count/2，不会滑空。
          ★ 先按 N 收敛 count：极少数情况下（刚补完历史、N 变小）count
            还停在旧值，直接用会让居中偏掉。 */
-      st.count = Math.round(clamp(st.count, 20, N));
+      st.count = Math.round(clamp(st.count, Math.min(20, N), N));
       st.start = Math.max(-st.count / 2, f.idx - st.count / 2 + 0.5);
       st.lastIdx = f.idx;
       st.hover = null;       /* 旧悬停下标指向跳转前的日期，必须清掉 */
