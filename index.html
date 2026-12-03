@@ -1414,7 +1414,7 @@ footer{margin-top:14px;padding-top:10px}
 指标：<span id="vk-ind">—</span>　|　
 取数与引导：<code>viewer/</code>　|　
 独立行情看图 · 图表引擎摘录自 <code>model/chart_engine.js</code>　|　
-生成：2026-12-03 20:08
+生成：2026-12-03 23:48
 </div>
 </footer>
 
@@ -2399,7 +2399,7 @@ footer{margin-top:14px;padding-top:10px}
   function rAt(y) { return vOf('rsi', y); }
 
   function clampView() {
-    st.count = Math.round(clamp(st.count, Math.min(20, N), N));
+    st.count = Math.round(clamp(st.count, 20, N));
     /* 完全自由的横向平移（与 TradingView 一致）：
          · 向左：允许最多【半屏】留白（start 可到 -count/2）。
            ★ 2026-11-15 从"下限 0"放宽：「前往到」要求任何一根都能居中，
@@ -4602,7 +4602,7 @@ footer{margin-top:14px;padding-top:10px}
 
     if (opts.lockRatio) {
       var c0 = st.count;
-      var c1 = Math.round(clamp(c0 * factor, Math.min(20, N), N));
+      var c1 = Math.round(clamp(c0 * factor, 20, N));
       if (c1 !== c0) {
         var k = c1 / c0;
         var baseR = st.priceLock || autoPriceRange();
@@ -4652,7 +4652,7 @@ footer{margin-top:14px;padding-top:10px}
     }
     /* opts.baseCount：双指缩放传入第一帧的根数，factor 是"相对第一帧"的总比例 */
     var baseC = (opts.baseCount > 0) ? opts.baseCount : st.count;
-    var nc = Math.round(clamp(baseC * factor, Math.min(20, N), N));
+    var nc = Math.round(clamp(baseC * factor, 20, N));
     st.count = nc;
     st.start = iCursor - frac * nc;
     clampView(); draw();
@@ -5064,7 +5064,11 @@ footer{margin-top:14px;padding-top:10px}
             st.dragBody = {
               idx: hit0, kind: 'body', x: m.x, y: m.y, moved: false,
               touch: e.pointerType === 'touch',
-              orig: bd.pts.map(function (q) { return { i: q.i, p: q.p }; })
+              orig: bd.pts.map(function (q) { return { i: q.i, p: q.p }; }),
+              /* ★ FIB 横向边界也要记录原始值（2026-12-03）：
+                 只挪 pts 的话 extend='none' 的档位线原地不动，
+                 表现就是"上下能拖、左右拖不动"。 */
+              spanL: bd.spanL, spanR: bd.spanR
             };
             cv.style.cursor = 'move';
           }
@@ -5166,6 +5170,8 @@ footer{margin-top:14px;padding-top:10px}
           var pi0 = fibPtsIndexForLevel(ds, 0);
           if (ds.pts && ds.pts[pi0]) { ds.pts[pi0].p = pAt(m.y); }
         }
+        /* ★ 边界改了，重算它相对锚点的偏移（2026-12-03） */
+        _fibStampSpanOffsets(ds);
       }
       st.hover = null;
       draw();
@@ -5192,6 +5198,17 @@ footer{margin-top:14px;padding-top:10px}
           bd.pts[q].p = st.dragBody.orig[q].p + dp;
           /* ★ 改了下标必须同步时间，否则下一次轮询按旧时间把它拉回去（2026-11-27） */
           stampPt(bd.pts[q]);
+        }
+        /* ★ 整条拖动：FIB 的横向边界跟锚点同量平移（2026-12-03） */
+        if (bd.type === 'fib') {
+          if (typeof st.dragBody.spanL === 'number' && isFinite(st.dragBody.spanL)) {
+            bd.spanL = clampIdx(st.dragBody.spanL + di, true);
+          }
+          if (typeof st.dragBody.spanR === 'number' && isFinite(st.dragBody.spanR)) {
+            bd.spanR = clampIdx(st.dragBody.spanR + di, true);
+          }
+          /* 边界可能被 clamp 到 0/未来上限，重新对齐一次偏移 */
+          _fibStampSpanOffsets(bd);
         }
       }
       st.hover = null;
@@ -6288,6 +6305,58 @@ footer{margin-top:14px;padding-top:10px}
     }
     return best;
   }
+  /* ==================================================================
+     ★★ FIB 横向边界 spanL/spanR 用【相对锚点的 bar 偏移】保存（2026-12-03）
+     ==================================================================
+     ★ 现象：新增 K 线后 FIB 横向坐标漂移，且在 FIB 内部按住拖动时
+       【上下能动、左右不动】。
+     ★ 根因有两层：
+       ① `extend='none'` 的 FIB 横向范围只认 spanL/spanR（不是 pts），
+          而 `dragBody` 只改 pts.i，没改 span → 横向拖整条完全没反应；
+       ② 数据源首屏是"最新 N 根"的固定窗口，新增一根会把最老一根挤掉，
+          所有 bar 下标整体 -1。pts 有 tm 能按时间跟住，spanL/spanR 是裸下标，
+          不跟 → 每来一根新 K 线，档位线相对锚点漂 1 根。
+     ★ 解法：span 存"相对左/右锚点的偏移"，每次数据变化只重建绝对下标：
+          spanLoff = spanL - min(pts.i)
+          spanRoff = spanR - max(pts.i)
+          spanL   = min(pts.i) + spanLoff
+          spanR   = max(pts.i) + spanRoff
+       这样无论前面补历史、末尾新增、窗口滑动，FIB 都跟锚点走；
+       也不依赖未来区时间外推（日线缺口不会引入新误差）。 */
+  function _fibAnchorLoHi(d) {
+    if (!d || d.type !== 'fib' || !d.pts || d.pts.length < 2) { return null; }
+    var a = d.pts[0].i, b = d.pts[1].i;
+    if (!isFinite(a) || !isFinite(b)) { return null; }
+    return { lo: Math.min(a, b), hi: Math.max(a, b) };
+  }
+  function _fibSyncSpan(d, origLo, origHi) {
+    var r = _fibAnchorLoHi(d);
+    if (!r) { return false; }
+    var dirty = false;
+    if (typeof d.spanL === 'number' && isFinite(d.spanL) &&
+        typeof d.spanR === 'number' && isFinite(d.spanR)) {
+      if (!(typeof d.spanLoff === 'number' && isFinite(d.spanLoff))) {
+        /* 旧存档：用存档里的 pts.i（已在新数据坐标下或旧坐标下）反算偏移。
+           先于 pts 同步取到的 origLo/origHi 是旧坐标，优先使用。 */
+        d.spanLoff = d.spanL - (origLo !== null ? origLo : r.lo);
+        dirty = true;
+      }
+      if (!(typeof d.spanRoff === 'number' && isFinite(d.spanRoff))) {
+        d.spanRoff = d.spanR - (origHi !== null ? origHi : r.hi);
+        dirty = true;
+      }
+      d.spanL = r.lo + d.spanLoff;
+      d.spanR = r.hi + d.spanRoff;
+    }
+    return dirty;
+  }
+  /* 拖动左右手柄（只控制长度）后，刷新相对锚点的偏移 */
+  function _fibStampSpanOffsets(d) {
+    var r = _fibAnchorLoHi(d);
+    if (!r) { return; }
+    if (typeof d.spanL === 'number' && isFinite(d.spanL)) { d.spanLoff = d.spanL - r.lo; }
+    if (typeof d.spanR === 'number' && isFinite(d.spanR)) { d.spanRoff = d.spanR - r.hi; }
+  }
   /* 每次数据变化后，把所有图元的 i 按 t 重新对齐（补历史/换品种/轮询都走这里） */
   function syncAnchorIndexes() {
     var dd = st.drawings;
@@ -6296,6 +6365,13 @@ footer{margin-top:14px;padding-top:10px}
     for (var k = 0; k < dd.length; k++) {
       var d = dd[k];
       if (!d || !d.pts) { continue; }
+      var origLo = null, origHi = null;
+      if (d.type === 'fib' && d.pts.length >= 2) {
+        var oa = d.pts[0].i, ob = d.pts[1].i;
+        if (isFinite(oa) && isFinite(ob)) {
+          origLo = Math.min(oa, ob); origHi = Math.max(oa, ob);
+        }
+      }
       for (var j = 0; j < d.pts.length; j++) {
         var pt = d.pts[j];
         if (!pt) { continue; }
@@ -6314,6 +6390,10 @@ footer{margin-top:14px;padding-top:10px}
           /* 最老的存档：只有 i，用当前下标折算一次 */
           stampPt(pt); dirty = true;
         }
+      }
+      /* ★ 锚点重算后再同步 FIB 横向边界（2026-12-03） */
+      if (d.type === 'fib' && d.pts.length >= 2) {
+        if (_fibSyncSpan(d, origLo, origHi)) { dirty = true; }
       }
     }
     /* ★ 必须把补出来的 t 写回存档（2026-11-26）。
@@ -6546,7 +6626,7 @@ footer{margin-top:14px;padding-top:10px}
   }
   function zoom(f) {
     var c = st.start + st.count / 2;
-    st.count = Math.round(clamp(st.count * f, Math.min(20, N), N));
+    st.count = Math.round(clamp(st.count * f, 20, N));
     st.start = c - st.count / 2;
     clampView(); draw();
   }
@@ -6771,6 +6851,7 @@ footer{margin-top:14px;padding-top:10px}
     toggle: function (k, v) { st[k] = v; draw(); },
     addDrawing: function (d) {
       if (d.type === 'fib' && !d.levels) { d.levels = newFib().levels; }
+      if (d.type === 'fib') { _fibStampSpanOffsets(d); }
       st.drawings.push(d); st.selIdx = st.drawings.length - 1; save(); notifySel(); draw();
     },
     clearDrawings: function () { st.drawings = []; st.selIdx = -1; save(); notifySel(); draw(); },
@@ -7011,7 +7092,7 @@ footer{margin-top:14px;padding-top:10px}
            clampView 的下限是 -count/2，不会滑空。
          ★ 先按 N 收敛 count：极少数情况下（刚补完历史、N 变小）count
            还停在旧值，直接用会让居中偏掉。 */
-      st.count = Math.round(clamp(st.count, Math.min(20, N), N));
+      st.count = Math.round(clamp(st.count, 20, N));
       st.start = Math.max(-st.count / 2, f.idx - st.count / 2 + 0.5);
       st.lastIdx = f.idx;
       st.hover = null;       /* 旧悬停下标指向跳转前的日期，必须清掉 */
