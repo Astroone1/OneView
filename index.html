@@ -1414,7 +1414,7 @@ footer{margin-top:14px;padding-top:10px}
 指标：<span id="vk-ind">—</span>　|　
 取数与引导：<code>viewer/</code>　|　
 独立行情看图 · 图表引擎摘录自 <code>model/chart_engine.js</code>　|　
-生成：2026-12-03 23:48
+生成：2026-12-04 11:38
 </div>
 </footer>
 
@@ -9148,7 +9148,16 @@ footer{margin-top:14px;padding-top:10px}
              带 x-mbx-used-weight-1m 头、CORS `*`、
              limit=1500 回 1500 根（limit=2000 回 400，与官方一致）。 */
       mirror: 'https://www.icnguxncf.com',
-      path: '/fapi/v1/klines',
+      /* ★ 2026-12-04 换用连续合约 K 线（用户要求）。
+         为什么不是 /fapi/v1/klines：
+           klines 是「单个合约的原始成交价」——
+             ANTUSDT 这类正式成交晚的合约只有正式成交后的十几根；
+             SNDKUSDT 拆股后不复权，11-20 那根 o/h 还是拆股前价格。
+           continuousKlines 是交易所维护的连续序列：预上线阶段有历史、
+           拆股时回溯复权，与网站「最新价格」图一致。
+         ★ 参数与 klines 不同：pair + contractType（不是 symbol）。
+           contractType 的取法见 resolveBinanceContractType()。 */
+      path: '/fapi/v1/continuousKlines',
       /* 单次上限实测 1500，2000 会返回 400 */
       maxLimit: 1500,
       order: 'asc',
@@ -9265,6 +9274,99 @@ footer{margin-top:14px;padding-top:10px}
        OneView 胶囊不再是"优先级更高的自建通道"，而是排完镜像之后才试的
        最后兜底（见 fetchBars 的加密分支），所以这里不需要再判 selfHosted。 */
     return cfg.mirror;
+  }
+
+  /* ==================================================================
+     币安合约的 contractType（continuousKlines 的必填参数）
+     ==================================================================
+     ★ 普通 USDT 永续 = PERPETUAL；
+       TradFi 股票永续（ANTUSDT / SNDKUSDT 这类）= TRADIFI_PERPETUAL。
+     ★ 为什么默认按 PERPETUAL 发、失败了才查：
+       exchangeInfo 不支持 ?symbol= 过滤（实测两个镜像都回 1.19MB 全量），
+       为了一个品种每次都拉全量不划算。绝大多数品种是 PERPETUAL，
+       一次就能成功；只有 TradFi 会吃一次 400，再查一次清单纠正。
+     ★ 解析结果按 symbol 缓存 24h（localStorage），下次打开不再试错。 */
+  var BINANCE_CT = {};                 /* symbol -> contractType（本次会话） */
+  var BINANCE_CT_LS = 'vk_bct_v1';     /* localStorage 键（带版本） */
+
+  function binanceCtOf(symbol) {
+    return BINANCE_CT[symbol] || 'PERPETUAL';
+  }
+
+  function resolveBinanceContractType(symbol) {
+    var LS = BINANCE_CT_LS;
+    try {
+      var m = JSON.parse(localStorage.getItem(LS) || '{}');
+      var c = m[symbol];
+      if (c && c.v && (Date.now() - c.t) < 86400000) {
+        BINANCE_CT[symbol] = c.v;
+        return Promise.resolve(c.v);
+      }
+    } catch (e) { }
+
+    var cfg = CRYPTO_SRC.binance;
+    return fetchJson(cfg.mirror + '/fapi/v1/exchangeInfo', 20000).then(function (j) {
+      var ct = 'PERPETUAL';
+      var arr = (j && j.symbols) || [];
+      for (var i = 0; i < arr.length; i++) {
+        if (arr[i] && arr[i].symbol === symbol) {
+          ct = arr[i].contractType || 'PERPETUAL';
+          break;
+        }
+      }
+      BINANCE_CT[symbol] = ct;
+      try {
+        var m2 = JSON.parse(localStorage.getItem(LS) || '{}');
+        m2[symbol] = { t: Date.now(), v: ct };
+        for (var k in m2) {
+          if (!m2[k] || !m2[k].t || (Date.now() - m2[k].t) > 86400000) {
+            delete m2[k];
+          }
+        }
+        localStorage.setItem(LS, JSON.stringify(m2));
+      } catch (e2) { }
+      return ct;
+    }).catch(function () { return 'PERPETUAL'; });
+  }
+
+  /* 币安 K 线 URL 统一构造：continuousKlines 用 pair + contractType。
+     ★ 不要散在各处拼 —— 参数写错一个字就是 400，而且看不出原因。 */
+  function binanceKlineUrl(symbol, interval, limit, extra) {
+    var cfg = CRYPTO_SRC.binance;
+    return cfg.mirror + cfg.path
+      + '?pair=' + encodeURIComponent(symbol)
+      + '&contractType=' + encodeURIComponent(binanceCtOf(symbol))
+      + '&interval=' + encodeURIComponent(interval)
+      + '&limit=' + limit
+      + (extra || '');
+  }
+
+  /* 首屏取数：先按默认 PERPETUAL 发；只有 HTTP 400 才查清单纠正后重试。
+     ★ 不要每次都先查 exchangeInfo —— 那是 1.19MB。
+     ★ 本地已有 contractType 缓存时先预热，避免每次打开都吃一次 400。 */
+  function primeBinanceCt(symbol) {
+    if (BINANCE_CT[symbol]) { return; }
+    try {
+      var m = JSON.parse(localStorage.getItem(BINANCE_CT_LS) || '{}');
+      var c = m[symbol];
+      if (c && c.v && (Date.now() - c.t) < 86400000) {
+        BINANCE_CT[symbol] = c.v;
+      }
+    } catch (e) { }
+  }
+
+  function fetchBinanceKlineJson(symbol, interval, limit, extra) {
+    primeBinanceCt(symbol);
+    var url = binanceKlineUrl(symbol, interval, limit, extra);
+    return fetchJson(url, 20000).catch(function (e) {
+      var msg = String((e && e.message) || e);
+      if (BINANCE_CT[symbol] || msg.indexOf('HTTP 400') < 0) {
+        throw e;
+      }
+      return resolveBinanceContractType(symbol).then(function () {
+        return fetchJson(binanceKlineUrl(symbol, interval, limit, extra), 20000);
+      });
+    });
   }
 
   /* ==================================================================
@@ -9832,7 +9934,7 @@ footer{margin-top:14px;padding-top:10px}
      | A股/指数 | 新浪 jsonp_v2 `scale=5&datalen=10000` | 5001 根（约 105 个交易日） |
      | 期货 | 新浪 `getFewMinLine?type=5` | 1023 根 |
      | 美股 | 新浪 `US_MinKService.getMinK?type=5` | 取回后按需截断 |
-     | 币安 | 镜像 `/fapi/v1/klines?interval=5m` | 单次上限 1500 |
+     | 币安 | 镜像 `/fapi/v1/continuousKlines?interval=5m`（pair + contractType） | 单次上限 1500 |
      | 欧易 | 镜像 `/api/v5/market/history-candles?bar=5m` | 单次上限 300（降序） |
 
      ★★ 新浪 A股 的 5m 是【固定只回最新 5001 根】，datalen 加到 50000
@@ -9898,14 +10000,12 @@ footer{margin-top:14px;padding-top:10px}
     });
   }
 
-  /* 币安：5m（单次上限 1500，一次够用，不翻页） */
+  /* 币安：5m（单次上限 1500，一次够用，不翻页）
+     ★ 2026-12-04 与主链一起改 continuousKlines：pair + contractType。 */
   function fetchSubBinance(symbol) {
     var cfg = CRYPTO_SRC.binance;
     if (!cfg.enabled) { throw new Error('币安合约源已停用'); }
-    var url = cryptoBase(cfg) + cfg.path
-      + '?symbol=' + encodeURIComponent(symbol)
-      + '&interval=5m&limit=1500';
-    return fetchJson(url, 20000).then(function (arr) {
+    return fetchBinanceKlineJson(symbol, '5m', 1500, '').then(function (arr) {
       if (!arr || !arr.length) { throw new Error('币安没有返回 5m 数据'); }
       var out = [];
       for (var i = 0; i < arr.length; i++) { out.push(normalizeCryptoBar(arr[i], '5m')); }
@@ -10229,12 +10329,10 @@ footer{margin-top:14px;padding-top:10px}
       var left = Math.ceil((t1 - start) / SUB_STEP_MS);
       if (left <= 0) { return Promise.resolve(); }
       var n = Math.min(cfg.maxLimit, left);
-      var url = cryptoBase(cfg) + cfg.path
-        + '?symbol=' + encodeURIComponent(symbol)
-        + '&interval=5m&limit=' + n
-        + '&startTime=' + start
-        + '&endTime=' + (t1 - 1);
-      return fetchJson(url, 20000).then(function (arr) {
+      return fetchBinanceKlineJson(
+        symbol, '5m', n,
+        '&startTime=' + start + '&endTime=' + (t1 - 1)
+      ).then(function (arr) {
         if (!arr || !arr.length) { return; }
         for (var i = 0; i < arr.length; i++) {
           rows.push(normalizeCryptoBar(arr[i], '5m'));
@@ -10557,7 +10655,12 @@ footer{margin-top:14px;padding-top:10px}
          [[openTime, "open", "high", "low", "close", "volume", ...], ...]
        升序（旧→新）。字段是标准 OHLC，不需要重排。
 
-     ★ 周期写法：1h / 4h / 1d / 1w（小写带单位）。
+     ★ 2026-12-04 起用 continuousKlines（连续合约 K 线），不是 klines：
+         - 这是网站「最新价格」图用的同一条口径；
+         - ANTUSDT 在正式成交前就有历史（2026-06-02 起）；
+         - SNDKUSDT 拆股后的历史已回溯复权（8:1），不会出现
+           11-20 那根 o/h 还是拆股前价格的混合 K 线。
+     ★ 周期写法：5m / 6h / 8h / 12h / 1d / 1w（小写带单位）。
      ★ 单次上限 1500，超过会 400。 */
   function fetchBinanceFutures(code, tf) {
     var info = cryptoOf(code);
@@ -10568,14 +10671,12 @@ footer{margin-top:14px;padding-top:10px}
     var interval = cfg.intervalOf(tf);
     var want = (MAXBARS > 0) ? Math.min(MAXBARS, cfg.maxLimit) : cfg.maxLimit;
 
-    /* ★ 镜像走 query 形式（官方 fapi 的约定），不要拼成路径模板 ——
-       路径模板是 OneView 胶囊的规则，两者不是一回事。 */
-    var url = cfg.mirror + cfg.path
-      + '?symbol=' + encodeURIComponent(info.symbol)
-      + '&interval=' + encodeURIComponent(interval)
-      + '&limit=' + want;
-
-    return fetchJson(url, 20000).then(function (arr) {
+    /* ★ 2026-12-04 改连续合约 K 线（continuousKlines）：
+       参数是 pair + contractType，不再是 symbol；URL 统一在
+       binanceKlineUrl 里拼，不要散在各处。 */
+    return fetchBinanceKlineJson(
+      info.symbol, interval, want, ''
+    ).then(function (arr) {
       if (!arr || !arr.length) {
         throw new Error('币安合约无数据：' + info.symbol);
       }
@@ -11224,12 +11325,10 @@ footer{margin-top:14px;padding-top:10px}
             var cfg = CRYPTO_SRC.binance;
             var ts = parseStamp(oldestT);
             if (!ts) { return Promise.resolve(null); }
-            var u = cfg.mirror + cfg.path
-              + '?symbol=' + encodeURIComponent(cxo.symbol)
-              + '&interval=' + encodeURIComponent(cfg.intervalOf(TF))
-              + '&limit=' + cfg.maxLimit
-              + '&endTime=' + (ts - 1);
-            return fetchJson(u, 20000).then(function (arr) {
+            /* ★ 2026-12-04 与首屏一致：continuousKlines（pair + contractType）。 */
+            return fetchBinanceKlineJson(
+              cxo.symbol, cfg.intervalOf(TF), cfg.maxLimit, '&endTime=' + (ts - 1)
+            ).then(function (arr) {
               if (!arr || !arr.length) { return null; }
               var out = [];
               for (var i = 0; i < arr.length; i++) {
@@ -11445,11 +11544,9 @@ footer{margin-top:14px;padding-top:10px}
 
         function latestUrl() {
           if (cxl.ex === 'binance') {
-            var cb = CRYPTO_SRC.binance;
-            return cb.mirror + cb.path
-              + '?symbol=' + encodeURIComponent(cxl.symbol)
-              + '&interval=' + encodeURIComponent(cb.intervalOf(TF))
-              + '&limit=2';
+            /* ★ 2026-12-04 连续 K 线：pair + contractType，与首屏同口径。
+               contractType 在首屏取数时已解析好（TradFi 才有非默认值）。 */
+            return binanceKlineUrl(cxl.symbol, CRYPTO_SRC.binance.intervalOf(TF), 2, '');
           }
           /* ★ 欧易用 /market/candles 而不是 history-candles：
              后者是归档接口，不含正在走的那一根；前者第一条就是当前未收盘的 K 线。 */
