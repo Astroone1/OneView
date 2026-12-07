@@ -1414,7 +1414,7 @@ footer{margin-top:14px;padding-top:10px}
 指标：<span id="vk-ind">—</span>　|　
 取数与引导：<code>viewer/</code>　|　
 独立行情看图 · 图表引擎摘录自 <code>model/chart_engine.js</code>　|　
-生成：2026-12-04 11:38
+生成：2026-12-07 21:53
 </div>
 </footer>
 
@@ -8779,7 +8779,10 @@ footer{margin-top:14px;padding-top:10px}
      ★★ 2026-11-15 按用户要求收窄币安：
        只有 BTCUSDT / ETHUSDT 保留 6时 / 8时 / 12时 / 日 / 周；
        其余币安品种只有 12时 / 日 / 周（6时、8时 对山寨币的走势噪声太大）。
-       ★ 这条规则同时决定 pickTf：非主流币的 ?tf=6h 会被拒绝并回落 12时，
+     ★★ 2026-12-07 按用户要求再收窄：
+       非 BTC/ETH 的日线改由 30m 合成，周线不再合成，
+       所以其余币安品种【只留日线】。
+       ★ 这条规则同时决定 pickTf：非主流币的 ?tf=6h/12h/week 会被拒绝并回落日线，
          不会出现"按 6h 取数、顶栏却没有 6时按钮"的错位。 */
   function supportedTfsFor(code) {
     var c = String(code || '').trim();
@@ -8787,13 +8790,13 @@ footer{margin-top:14px;padding-top:10px}
     if (/^okx[:：]/i.test(c) || /-USDT-SWAP$/i.test(c)) {
       return ['6h', '12h', 'day', 'week'];
     }
-    /* 币安：主流两个给全量，其余只给 12时 / 日 / 周 */
+    /* 币安：主流两个给全量，其余只给日线 */
     if (/^binance[:：]/i.test(c) || /^[A-Za-z0-9]{2,20}USDT$/i.test(c)) {
       var pair = c.replace(/^binance[:：]/i, '').toUpperCase();
       if (pair === 'BTCUSDT' || pair === 'ETHUSDT') {
         return ['6h', '8h', '12h', 'day', 'week'];
       }
-      return ['12h', 'day', 'week'];
+      return ['day'];
     }
     /* 期货 / A股 / 美股：日 周 */
     return ['day', 'week'];
@@ -8804,6 +8807,7 @@ footer{margin-top:14px;padding-top:10px}
        其余全部默认 12 时。欧易、期货、A股、美股的行为不变。
      ★ 2026-11-15：币安的可选周期同步收窄（supportedTfsFor）——
        非 BTC/ETH 只有 12时/日/周，6时/8时 不再出现，默认 12 时正好落在列表内。
+     ★ 2026-12-07：非 BTC/ETH 只留日线（日线改由 30m 合成），默认周期改为日线。
      ★ 为什么这里只做字符串判断，不查 CRYPTO_SYMBOLS：
        本函数在文件顶部就被 pickTf() 调用，那时 CRYPTO_SYMBOLS 的赋值
        还没执行（var 提升只有声明），读它会直接拿到 undefined。
@@ -8814,7 +8818,7 @@ footer{margin-top:14px;padding-top:10px}
       || /^[A-Za-z0-9]{2,20}USDT$/i.test(raw);
     if (isBinance) {
       var pair = raw.replace(/^binance[:：]/i, '').toUpperCase();
-      return (pair === 'BTCUSDT' || pair === 'ETHUSDT') ? '6h' : '12h';
+      return (pair === 'BTCUSDT' || pair === 'ETHUSDT') ? '6h' : 'day';
     }
     var tfs = supportedTfsFor(code);
     return (tfs.indexOf('6h') >= 0) ? '6h' : 'day';
@@ -10643,6 +10647,148 @@ footer{margin-top:14px;padding-top:10px}
   }
 
   /* ==================================================================
+     币安非 BTC/ETH：30m → 美股常规时段日线（2026-12-07 用户要求）
+     ==================================================================
+     ★ 币安 1d 是 UTC 00:00 的 24 小时桶；美股日线是
+       America/New_York 09:30–16:00 的 6.5 小时桶，时间对不上。
+     ★ 只对非 BTC/ETH 生效；BTC/ETH 仍是 7×24，直接抓源站日线。
+     ★ 一次请求 1500 根 30m ≈ 31.25 个自然日 ≈ 22 个美股交易日，
+       合成约 22 根日线；不够就由懒加载再取一页 30m。
+     ★ 不落盘、不缓存：每次按需请求，页面内存里合成。
+     ★ 交易日历：周末 + 美国主要节假日 + 半日市（2024–2027）。
+       日历只影响"哪些 30m 根参与合成"，不会改动原始 K 线。
+     ================================================================== */
+
+  /* NYSE/Nasdaq 休市日（2024–2027；含 2025-01-09 卡特国葬） */
+  var US_HOLIDAYS = {
+    '2024-01-01': 1, '2024-01-15': 1, '2024-02-19': 1, '2024-03-29': 1,
+    '2024-05-27': 1, '2024-06-19': 1, '2024-07-04': 1, '2024-09-02': 1,
+    '2024-11-28': 1, '2024-12-25': 1,
+    '2025-01-01': 1, '2025-01-09': 1, '2025-01-20': 1, '2025-02-17': 1,
+    '2025-04-18': 1, '2025-05-26': 1, '2025-06-19': 1, '2025-07-04': 1,
+    '2025-09-01': 1, '2025-11-27': 1, '2025-12-25': 1,
+    '2026-01-01': 1, '2026-01-19': 1, '2026-02-16': 1, '2026-04-03': 1,
+    '2026-05-25': 1, '2026-06-19': 1, '2026-07-03': 1, '2026-09-07': 1,
+    '2026-11-26': 1, '2026-12-25': 1,
+    '2027-01-01': 1, '2027-01-18': 1, '2027-02-15': 1, '2027-03-26': 1,
+    '2027-05-31': 1, '2027-06-18': 1, '2027-07-05': 1, '2027-09-06': 1,
+    '2027-11-25': 1, '2027-12-24': 1
+  };
+
+  /* 半日市：13:00 ET 收盘（当天最后一根取到 12:30–13:00） */
+  var US_HALF_DAYS = {
+    '2024-07-03': 1, '2024-11-29': 1, '2024-12-24': 1,
+    '2025-07-03': 1, '2025-11-28': 1, '2025-12-24': 1,
+    '2026-11-27': 1, '2026-12-24': 1,
+    '2027-11-26': 1
+  };
+
+  var ET_FMT = null;
+  function etParts(ms) {
+    if (!ET_FMT) {
+      try {
+        ET_FMT = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'America/New_York',
+          year: 'numeric', month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit', hour12: false
+        });
+      } catch (e) { ET_FMT = null; }
+    }
+    if (!ET_FMT) {
+      /* 极端兜底：浏览器不支持 Intl 时按 UTC-5 处理（会差夏令时 1 小时） */
+      var d0 = new Date(ms - 5 * 3600000);
+      return {
+        day: d0.getUTCFullYear() + '-' + ('0' + (d0.getUTCMonth() + 1)).slice(-2)
+             + '-' + ('0' + d0.getUTCDate()).slice(-2),
+        min: d0.getUTCHours() * 60 + d0.getUTCMinutes()
+      };
+    }
+    var parts = ET_FMT.formatToParts(new Date(ms));
+    var y = 0, mo = 0, d = 0, hh = 0, mm = 0;
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (p.type === 'year') { y = +p.value; }
+      else if (p.type === 'month') { mo = +p.value; }
+      else if (p.type === 'day') { d = +p.value; }
+      else if (p.type === 'hour') { hh = +p.value; }
+      else if (p.type === 'minute') { mm = +p.value; }
+    }
+    if (hh === 24) { hh = 0; }
+    return {
+      day: y + '-' + ('0' + mo).slice(-2) + '-' + ('0' + d).slice(-2),
+      min: hh * 60 + mm
+    };
+  }
+
+  /* 返回 null=休市；{close:960}=正常 16:00 收盘；{close:780}=半日 13:00 收盘 */
+  function usDayKind(dayStr) {
+    var d = new Date(dayStr + 'T12:00:00Z');
+    var wd = d.getUTCDay();
+    if (wd === 0 || wd === 6) { return null; }
+    if (US_HOLIDAYS[dayStr]) { return null; }
+    if (US_HALF_DAYS[dayStr]) { return { close: 780 }; }
+    return { close: 960 };
+  }
+
+  /* 把升序的 30m 原始数组合成美股 RTH 日线。
+     返回 [{t:'YYYY-MM-DD', o,h,l,c,v}]，按日期升序。
+     ★ 根数不等于 13（正常）或 7（半日市）的日期直接跳过：
+       宁可不画，也不要用残缺的 30m 合成一根假 OHLC。 */
+  function synthBinanceUSDay(arr30) {
+    var groups = {};
+    for (var i = 0; i < arr30.length; i++) {
+      var k = arr30[i];
+      if (!k || k.length < 5) { continue; }
+      var p = etParts(+k[0]);
+      var kind = usDayKind(p.day);
+      if (!kind) { continue; }
+      if (p.min < 570 || p.min >= kind.close) { continue; }
+      var g = groups[p.day];
+      if (!g) {
+        groups[p.day] = {
+          t: p.day, o: +k[1], h: +k[2], l: +k[3], c: +k[4],
+          v: +(k[5] || 0), n: 1
+        };
+      } else {
+        if (+k[2] > g.h) { g.h = +k[2]; }
+        if (+k[3] < g.l) { g.l = +k[3]; }
+        g.c = +k[4];
+        g.v += +(k[5] || 0);
+        g.n++;
+      }
+    }
+    var days = [];
+    for (var d in groups) {
+      if (Object.prototype.hasOwnProperty.call(groups, d)) { days.push(d); }
+    }
+    days.sort();
+    var out = [];
+    for (var j = 0; j < days.length; j++) {
+      var gg = groups[days[j]];
+      var kk = usDayKind(gg.t);
+      var expect = (kk && kk.close === 780) ? 7 : 13;
+      if (gg.n !== expect) { continue; }
+      out.push({ t: gg.t, o: gg.o, h: gg.h, l: gg.l, c: gg.c, v: gg.v });
+    }
+    return out;
+  }
+
+  /* 取一页 30m（1500 根 ≈ 31 天）并合成日线。
+     extra 用于懒加载的 &endTime=...。 */
+  function fetchBinanceUSDay(symbol, extra) {
+    var cfg = CRYPTO_SRC.binance;
+    return fetchBinanceKlineJson(symbol, '30m', cfg.maxLimit, extra || '')
+      .then(function (arr) {
+        if (!arr || !arr.length) {
+          throw new Error('币安合约无数据：' + symbol);
+        }
+        var out = synthBinanceUSDay(arr);
+        out.__more = (arr.length >= cfg.maxLimit);
+        return out;
+      });
+  }
+
+  /* ==================================================================
      取数：币安合约（镜像站；OneView 胶囊是它后面的兜底）
      ==================================================================
      ★ 官方 fapi.binance.com 在本机 DNS 被污染（解析到 Facebook 网段），
@@ -10667,6 +10813,13 @@ footer{margin-top:14px;padding-top:10px}
     if (!info || info.ex !== 'binance') { throw new Error('不是币安合约：' + code); }
     var cfg = CRYPTO_SRC.binance;
     if (!cfg.enabled) { throw new Error('币安合约源已停用'); }
+
+    /* ★★ 2026-12-07 按用户要求：非 BTC/ETH 的日线不再请求源站 1d，
+       改抓 30m 按美股常规时段 09:30–16:00 ET 合成。
+       BTC/ETH 仍是 7×24 连续品种，保持源站日线/周线不变。 */
+    if (tf === 'day' && info.symbol !== 'BTCUSDT' && info.symbol !== 'ETHUSDT') {
+      return fetchBinanceUSDay(info.symbol, '');
+    }
 
     var interval = cfg.intervalOf(tf);
     var want = (MAXBARS > 0) ? Math.min(MAXBARS, cfg.maxLimit) : cfg.maxLimit;
@@ -11173,29 +11326,44 @@ footer{margin-top:14px;padding-top:10px}
          币安/欧易是 7×24 连续交易，本身没有"交易所关门造成的跳空"。
          平滑缺口的做法是把上一根收盘当本根开盘 —— 对连续品种等于【篡改真实价格】。
          股票/期货有隔夜与节假日缺口，平滑才有意义。
+       ★★ 2026-12-07 按用户要求放宽：
+         只有【币安 BTCUSDT / ETHUSDT】和【欧易】仍是 7×24 连续品种，强制关闭；
+         币安其余品种（山寨币 / 股票永续）的日线已按美股时段合成，
+         有周末与隔夜缺口，默认开启、但允许用户取消。
        ★ 「强制」与「默认」的区别必须落到 UI 上：
          强制 = 复选框置灰禁用（用户改不了）
          默认 = 复选框勾上，但可以取消 */
-    var isCrypto = /^(binance|okx)[:：]/i.test(CODE)
-                || /^[A-Za-z0-9]{2,20}USDT$/i.test(CODE)
-                || /-USDT-SWAP$/i.test(CODE);
+    var rawCode = String(CODE || '').trim();
+    var isOkx = /^okx[:：]/i.test(rawCode) || /-USDT-SWAP$/i.test(rawCode);
+    var isBinance = /^binance[:：]/i.test(rawCode)
+                || /^[A-Za-z0-9]{2,20}USDT$/i.test(rawCode);
+    var binancePair = rawCode.replace(/^binance[:：]/i, '').toUpperCase();
+    var isBinanceMajor = isBinance
+                && (binancePair === 'BTCUSDT' || binancePair === 'ETHUSDT');
+    var forceSmoothOff = isOkx || isBinanceMajor;
 
     var smBox = document.getElementById('dc-sm');
     if (smBox) {
-      if (isCrypto) {
+      if (forceSmoothOff) {
         /* 强制关闭：取消勾选 + 禁用，并在 title 里说明原因，
            避免用户以为是"坏了点不动" */
         smBox.checked = false;
         smBox.disabled = true;
-        smBox.title = '加密货币 7×24 连续交易，没有跳空，此选项不适用';
+        smBox.title = isOkx
+          ? '欧易 7×24 连续交易，没有跳空，此选项不适用'
+          : 'BTCUSDT / ETHUSDT 7×24 连续交易，没有跳空，此选项不适用';
         C.toggle('smooth', false);
       } else {
         /* 默认开启，但保持可操作 */
         smBox.checked = true;
         smBox.disabled = false;
-        smBox.title = '平滑缺口：把上一根的收盘价当作本根的开盘价'
-          + '（高/低/收不变），抹掉跳空，让走势像 24 小时连续交易那样连贯。'
-          + '★仅影响显示，不改动原始数据与任何计算。';
+        smBox.title = isBinance
+          ? '币安非 BTC/ETH 品种：日线按美股时段合成，存在周末/隔夜缺口。'
+            + '平滑缺口把上一根收盘价当作本根开盘价（高/低/收不变），'
+            + '仅影响显示，不改动原始数据与任何计算。'
+          : '平滑缺口：把上一根的收盘价当作本根的开盘价'
+            + '（高/低/收不变），抹掉跳空，让走势像 24 小时连续交易那样连贯。'
+            + '★仅影响显示，不改动原始数据与任何计算。';
         C.toggle('smooth', true);
       }
     }
@@ -11325,6 +11493,18 @@ footer{margin-top:14px;padding-top:10px}
             var cfg = CRYPTO_SRC.binance;
             var ts = parseStamp(oldestT);
             if (!ts) { return Promise.resolve(null); }
+            /* ★ 2026-12-07：非 BTC/ETH 的日线是 30m 合成的，
+               翻页也要按 30m 取，再合成日线。 */
+            if (TF === 'day' && cxo.symbol !== 'BTCUSDT' && cxo.symbol !== 'ETHUSDT') {
+              return fetchBinanceUSDay(cxo.symbol, '&endTime=' + (ts - 1)).then(function (out) {
+                if (!out || !out.length) { return null; }
+                var filtered = out.filter(function (b) {
+                  return parseStamp(b.t) < ts;
+                });
+                filtered.__exhausted = !out.__more;
+                return filtered;
+              });
+            }
             /* ★ 2026-12-04 与首屏一致：continuousKlines（pair + contractType）。 */
             return fetchBinanceKlineJson(
               cxo.symbol, cfg.intervalOf(TF), cfg.maxLimit, '&endTime=' + (ts - 1)
@@ -11484,11 +11664,13 @@ footer{margin-top:14px;padding-top:10px}
               DIVCHART.setView(oldStart + added, DIVCHART.getView().count);
             } catch (e) { }
           }
-          /* 刷新页脚根数 */
+          /* 刷新页脚：根数 + 首末日期（补历史后首根会变）。
+             ★ 直接重建整段文本，避免正则匹配不到时留下旧的首根日期。 */
           var info = document.getElementById('vk-info');
           if (info) {
-            info.textContent = info.textContent.replace(/\d+ 根/,
-              merged.length + ' 根');
+            info.textContent = CODE + '  ' + TF + '  ' + merged.length + ' 根  '
+              + merged[0].t + ' → ' + merged[merged.length - 1].t
+              + '  [' + (srcLabel || '') + ']';
           }
           if (added <= 0) { olderDone = true; }
           return { added: added, exhausted: exhausted,
@@ -11539,6 +11721,11 @@ footer{margin-top:14px;padding-top:10px}
         if (!usedSource || usedSource.indexOf('镜像') < 0) { return; }
         var cxl = cryptoOf(CODE);
         if (!cxl || (cxl.ex !== 'binance' && cxl.ex !== 'okx')) { return; }
+        /* ★ 2026-12-07：非 BTC/ETH 的日线是 30m 合成的，
+           而实时轮询取的是源站 1d 的最新两根（UTC 日线），
+           直接追加会把 12-07 这类未收盘/非交易日混进来。禁用实时更新。 */
+        if (TF === 'day' && cxl.ex === 'binance'
+            && cxl.symbol !== 'BTCUSDT' && cxl.symbol !== 'ETHUSDT') { return; }
         var LIVE_MS = 1500;
         var liveBusy = false;
 
@@ -12707,11 +12894,11 @@ footer{margin-top:14px;padding-top:10px}
   var MARKET_DEFS = {
     /* ★ 表里的 def 是【数据源级兜底默认】。
        币安真正生效的默认周期按品种算（2026-11-10 用户要求）：
-         BTCUSDT / ETHUSDT -> 6时，其余币安品种 -> 12时。
+         BTCUSDT / ETHUSDT -> 6时，其余币安品种 -> 日线（2026-12-07 起）。
        规则只定义在 viewer_boot.js 的 defaultTfFor()，
        这里经 __VIEWER_DEFAULT_TF__ 取，见 __VIEWER_APPLY_MARKET__。
        ★★ 2026-11-15：币安的 tfs 是【最大集】。只有 BTCUSDT/ETHUSDT 全给；
-          其余币安品种在 __VIEWER_APPLY_MARKET__ 里收窄成 12时/日/周，
+          其余币安品种在 __VIEWER_APPLY_MARKET__ 里收窄成日线（2026-12-07 起），
           与 viewer_boot.js 的 supportedTfsFor() 逐条一致。 */
     binance: { label: '币安合约', tfs: ['6h', '8h', '12h', 'day', 'week'],
                def: '6h' },
@@ -12851,6 +13038,8 @@ footer{margin-top:14px;padding-top:10px}
     /* ★★ 币安按品种收窄周期（2026-11-15 用户要求）：
        只有 BTCUSDT / ETHUSDT 保留 6时 / 8时 / 12时 / 日 / 周；
        其余币安品种只显示 12时 / 日 / 周。
+       ★★ 2026-12-07 再收窄：非 BTC/ETH 的日线改由 30m 合成，周线不再合成，
+          所以其余币安品种【只显示日线】。
        ★ 这条规则必须与 viewer_boot.js 的 supportedTfsFor() 完全一致，
          否则会出现"顶栏显示 6时、但 URL 带 tf=6h 被 boot 拒掉"的错位。
        ★ 在 def.tfs 的副本上裁剪，不改全局 MARKET_DEFS —— 切回 BTC 时要恢复全量。 */
@@ -12858,7 +13047,7 @@ footer{margin-top:14px;padding-top:10px}
     if (window.__VIEWER_MARKET__ === 'binance') {
       var pair = String(c || '').replace(/^binance[:：]/i, '').toUpperCase();
       if (pair !== 'BTCUSDT' && pair !== 'ETHUSDT') {
-        tfs = ['12h', 'day', 'week'];
+        tfs = ['day'];
       }
     }
 
@@ -12951,7 +13140,7 @@ footer{margin-top:14px;padding-top:10px}
            -> 期货没有 6 小时 -> 报"不支持该周期"
            -> 而且永远回不到该品种的默认周期
        ★ 用户要求：换品种就回到新品种的默认周期
-           （币安 BTC/ETH 6时、其余币安品种 12时；欧易 6时；其余 日）。
+           （币安 BTC/ETH 6时、其余币安品种 日；欧易 6时；其余 日）。
          所以这里【不传 tf】，让 boot 的 pickTf() 按新品种算默认值。
        ★ 手动切周期不走这里 —— 那是 tfSel 的点击分支（点分段按钮），
          它会显式写 tf，属于"同一品种内换周期"，逻辑不同。 */
