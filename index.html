@@ -1414,7 +1414,7 @@ footer{margin-top:14px;padding-top:10px}
 指标：<span id="vk-ind">—</span>　|　
 取数与引导：<code>viewer/</code>　|　
 独立行情看图 · 图表引擎摘录自 <code>model/chart_engine.js</code>　|　
-生成：2026-12-07 21:53
+生成：2026-12-07 23:14
 </div>
 </footer>
 
@@ -6044,9 +6044,10 @@ footer{margin-top:14px;padding-top:10px}
     ];
   }
 
-  /* FIB 的【可抓矩形】—— 与 TradingView 一致。
-     TV 的 FIB 带背景填充，点填充区内【任意位置】都能整块拖动，
-     不需要精确点在细线上（细线只有几像素，实操极难命中）。
+  /* FIB 的【外接矩形】—— 现在只用于"浮动操作栏避让"（见 SEL_FIB 那段），
+     不再用于命中测试。
+     ★ 2026-12-07 按用户要求：命中只认档位水平线和右侧标签，
+       FIB 内部的空白间隙必须让给版面拖动（与 TradingView 一致）。
      这里取：横向 = 跨度；纵向 = 所有启用档位的上下界。 */
   function fibBodyRect(d) {
     if (!d || d.type !== 'fib' || !d.pts || d.pts.length < 2) { return null; }
@@ -6064,7 +6065,13 @@ footer{margin-top:14px;padding-top:10px}
     };
   }
 
-  /* 命中测试：从最上层往下找。FIB 用"矩形区域"判定，不是细线。 */
+  /* 命中测试：从最上层往下找。
+     ★ 2026-12-07 按用户要求改 FIB 命中：
+       TradingView 只有【档位水平线附近】才进入"抓 FIB"状态；
+       FIB 内部的空白间隙不拦截鼠标，仍然是正常拖动版面。
+       早先是"整个 fibBodyRect 矩形都算命中"，导致 FIB 内部无法平移版面。
+       现在只测：① 每条启用的档位线 ±5px；② 右侧档位标签 ±10px。
+       手柄仍由 hitAnchorAny() 单独命中（选中后才画）。 */
   function hitTest(m) {
     for (var k = st.drawings.length - 1; k >= 0; k--) {
       var d = st.drawings[k], pts = d.pts;
@@ -6081,14 +6088,24 @@ footer{margin-top:14px;padding-top:10px}
         var inY = m.y >= Math.min(y1, y2) && m.y <= Math.max(y1, y2);
         if (near < 6 || (inX && inY)) { return k; }
       } else if (d.type === 'fib' && pts.length >= 2) {
-        /* ① 整个档位矩形区域（TradingView 手感：不必精确点线）
-             ② 两个手柄（选中时才画，但命中放宽一点便于抓）
-           注意：不测"连接两锚点的线"—— 该线已不绘制，测了会误判"抓空气"。 */
-        var rect = fibBodyRect(d);
-        if (rect &&
-            m.x >= rect.x0 - 6 && m.x <= rect.x1 + 6 &&
-            m.y >= rect.y0 - 6 && m.y <= rect.y1 + 6) {
-          return k;
+        /* 只认档位水平线与右侧标签，不认整个矩形内部 —— 见函数头注释。 */
+        var spF = fibSpan(d);
+        var lvF = fibLevelsOf(d);
+        var endsF = fibEnds(d);
+        var x0F = spF[0], x1F = spF[1];
+        var labelW = fibLabelWidth(d);
+        for (var jF = 0; jF < lvF.length; jF++) {
+          if (lvF[jF].on === false) { continue; }
+          var yF = Y(endsF[0] + (endsF[1] - endsF[0]) * lvF[jF].v);
+          if (Math.abs(m.y - yF) <= 5 &&
+              m.x >= x0F - 6 && m.x <= x1F + 6) {
+            return k;
+          }
+          if (d.hline !== false &&
+              Math.abs(m.y - yF) <= 10 &&
+              m.x > x1F + 6 && m.x <= x1F + 6 + labelW + 8) {
+            return k;
+          }
         }
         var hsF = fibHandles(d);
         for (var hF = 0; hF < hsF.length; hF++) {
