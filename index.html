@@ -76,7 +76,7 @@ td.hl{color:#1d4ed8;font-weight:400}          /* C 触发时间 */
 td.pos,.pos{color:#15803d}                     /* 盈利 */
 td.neg,.neg{color:#b91c1c}                     /* 亏损 */
 .sub{color:var(--ink);font-size:var(--fs-table);font-weight:400}
-/* ---------- 白板（紧接图表；随手记录，按品种+周期自动保存） ---------- */
+/* ---------- 白板（紧接图表；随手记录，按品种自动保存） ---------- */
 .wb{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:0;
  box-shadow:0 1px 2px rgba(15,23,42,.04);overflow:hidden;transition:box-shadow .3s}
 /* 图表记笔记后白板闪一下，提示"记到这里了" */
@@ -1398,10 +1398,10 @@ footer{margin-top:14px;padding-top:10px}
     <button class="nb-btn danger" id="wb-wipe" title="清空白板">清空</button>
   </div>
   <textarea id="wb-editor" spellcheck="false"
-    placeholder="复盘时随手记…（支持 Markdown）&#10;&#10;## 2024-10-27 空单&#10;- 12H 看跌背离，A/B/C 结构清晰&#10;- B 点柱值上穿 0 轴，C 点勾头触发&#10;- **结论**：信号有效，仓位可再小一点&#10;&#10;内容按品种+周期自动保存，也随画线一起云同步"></textarea>
+    placeholder="复盘时随手记…（支持 Markdown）&#10;&#10;## 2024-10-27 空单&#10;- 12H 看跌背离，A/B/C 结构清晰&#10;- B 点柱值上穿 0 轴，C 点勾头触发&#10;- **结论**：信号有效，仓位可再小一点&#10;&#10;内容按品种自动保存，也随画线一起云同步"></textarea>
   <div id="wb-preview"></div>
   <div class="wb-foot">
-    <span>按品种+周期自动保存，并随画线一起云同步。</span>
+    <span>按品种自动保存，并随画线一起云同步。</span>
     <span>支持 Markdown：# 标题、**加粗**、- 列表、&gt; 引用、`代码`、--- 分隔线</span>
   </div>
 </div>
@@ -1414,7 +1414,7 @@ footer{margin-top:14px;padding-top:10px}
 指标：<span id="vk-ind">—</span>　|　
 取数与引导：<code>viewer/</code>　|　
 独立行情看图 · 图表引擎摘录自 <code>model/chart_engine.js</code>　|　
-生成：2026-12-07 23:14
+生成：2026-12-07 23:42
 </div>
 </footer>
 
@@ -8026,21 +8026,63 @@ footer{margin-top:14px;padding-top:10px}
      白板持久化（★ 2026-10-19 新增；此前是【刻意不存】的）
      ==========================================================================
      旧行为：白板内容只在内存里，刷新即丢，靠"导出 HTML"自己保存。
-     现在：按【品种 + 周期】自动存 localStorage，与画线完全对齐。
+     现在：按【品种】自动存 localStorage，不再按周期分。
 
-     ★ 键名：'divchart:' + D.key + '__wb'
-        为什么加 __wb 后缀而不是直接用 divchart:v_600519_day：
-          那个键存的是【JSON 图元】({v:2, drawings:[...]})，
-          而白板是【纯文本 Markdown】。混进同一个键会让
-          parseDrawStore() 解析失败，【画线数据会被当成坏档丢掉】。
-        加后缀后两者互不干扰，又共用 divchart: 前缀 ——
-        云同步按前缀扫描，白板因此【自动】跟画线一起备份，不用改同步逻辑。
+     ★ 键名：'divchart:' + 品种键 + '__wb'
+       品种键从 D.key（v_<CODE>_<TF>）里去掉周期后缀得到，
+       例如 v_600519_day -> v_600519，键名 divchart:v_600519__wb。
+       为什么加 __wb 后缀而不是直接用 divchart:v_600519：
+         那个键存的是【JSON 图元】({v:2, drawings:[...]})，
+         而白板是【纯文本 Markdown】。混进同一个键会让
+         parseDrawStore() 解析失败，【画线数据会被当成坏档丢掉】。
+       加后缀后两者互不干扰，又共用 divchart: 前缀 ——
+       云同步按前缀扫描，白板因此【自动】跟画线一起备份，不用改同步逻辑。
 
-     ★ 为什么按 D.key 而不是按"全局一块"：
-       同一只股票的日线白板和周线白板是两码事（画线也是这么分的，
-       见 storeKey()）。换品种/周期就该看到各自的记录。
+     ★★ 2026-12-07 按用户要求：白板文字不再跟周期绑定。
+       同一只股票的日线/周线/12 时看的是同一块白板，切换周期不丢。
+       旧版按周期存的键不再读取；首次打开时会从同名品种的旧键里
+       取【最长的一份】迁到新键（保留历史内容，不丢）。
      ========================================================================== */
-  function wbKey() { return 'divchart:' + (D.key || 'default') + '__wb'; }
+  function wbSymbolKey() {
+    var raw = String(D.key || 'default');
+    var tf = String(D.tf || '');
+    if (tf && raw.slice(-(tf.length + 1)) === '_' + tf) {
+      raw = raw.slice(0, -(tf.length + 1));
+    } else {
+      raw = raw.replace(/_(6h|8h|12h|day|week|month)$/i, '');
+    }
+    return raw || 'default';
+  }
+  function wbKey() { return 'divchart:' + wbSymbolKey() + '__wb'; }
+
+  /* 导出/标题用：去掉 whiteboard_title 中间的周期段（CODE · TF · 源）。
+     白板现在按品种共享，标题里再写周期会让人误以为还是按周期分的。 */
+  function wbTitle() {
+    var t = String(D.whiteboard_title || '');
+    if (!t) { return D.key || '白板'; }
+    var parts = t.split(' · ');
+    if (parts.length >= 3) { return parts[0] + ' · ' + parts[parts.length - 1]; }
+    return t;
+  }
+
+  /* 从旧版"按周期"的白板键里挑最长的一份，迁到新的按品种键。
+     只在当前品种的新键不存在时执行一次；旧键保留不删，
+     避免另一台机器/云端仍引用旧键时丢内容。 */
+  function migrateLegacyWhiteboard() {
+    try {
+      if (localStorage.getItem(wbKey()) !== null) { return; }
+      var prefix = 'divchart:' + wbSymbolKey() + '_';
+      var best = '';
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (!k || k.indexOf(prefix) !== 0) { continue; }
+        if (k.slice(-4) !== '__wb') { continue; }
+        var v = localStorage.getItem(k) || '';
+        if (v.length > best.length) { best = v; }
+      }
+      if (best) { localStorage.setItem(wbKey(), best); }
+    } catch (e) { }
+  }
 
   var wbSaveTimer = null;
   /* ★ 真正落盘的那一段（被防抖计时器和 defer() 共用）。
@@ -8088,6 +8130,7 @@ footer{margin-top:14px;padding-top:10px}
 
   function loadWhiteboard() {
     try {
+      migrateLegacyWhiteboard();
       var v = localStorage.getItem(wbKey());
       if (v !== null && v !== undefined) { ta.value = v; }
     } catch (e) { }
@@ -8222,7 +8265,7 @@ footer{margin-top:14px;padding-top:10px}
 
   /* ---------------- 导出 HTML ---------------- */
   bind('wb-export', function () {
-    var title = (D.whiteboard_title || D.key || '白板');
+    var title = wbTitle();
     var body = ta.value.trim() ? mdToHtml(ta.value) : '<p class="wb-empty">（空白）</p>';
     /* 导出件沿用白板当前的字体/字号，打开后视觉一致 */
     var FONT_CSS = 'body{font-family:"叶立群几何体测试版","叶立群几何体",' +
@@ -8271,7 +8314,7 @@ footer{margin-top:14px;padding-top:10px}
     var a = document.createElement('a');
     var url = URL.createObjectURL(new Blob([doc], { type: 'text/html;charset=utf-8' }));
     a.href = url;
-    a.download = 'whiteboard_' + String(D.key || 'default').replace(/[\\/:*?"<>|]/g, '_') + '.html';
+    a.download = 'whiteboard_' + String(wbSymbolKey() || 'default').replace(/[\\/:*?"<>|]/g, '_') + '.html';
     document.body.appendChild(a); a.click();
     setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 0);
   });
@@ -13279,9 +13322,10 @@ footer{margin-top:14px;padding-top:10px}
      随画线一起上云；下载按 at 取较新的一份（见 doCloudPull）。 */
   var FIB_TPL_KEY = 'divchart:fibTpl';
 
-  /* ★★ 白板键（2026-10-19 新增）：'divchart:' + D.key + '__wb'
-     它跟画线共用 divchart: 前缀，于是 collectDrawings() 自动把它
-     一起收进云端 drawings.json —— 这就是"跟画线写在一起"。
+  /* ★★ 白板键（2026-12-07 改为按品种，不再带周期）：
+      'divchart:' + <品种键> + '__wb'，例如 divchart:v_600519__wb。
+      它跟画线共用 divchart: 前缀，于是 collectDrawings() 自动把它
+      一起收进云端 drawings.json —— 这就是"跟画线写在一起"。
 
      ★ 但它的内容是【纯文本 Markdown】，不是 JSON 图元：
        绝不能走 mergeDrawStore()（parseDrawStore 会 JSON.parse 失败返回 null，
