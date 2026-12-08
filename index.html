@@ -76,7 +76,7 @@ td.hl{color:#1d4ed8;font-weight:400}          /* C 触发时间 */
 td.pos,.pos{color:#15803d}                     /* 盈利 */
 td.neg,.neg{color:#b91c1c}                     /* 亏损 */
 .sub{color:var(--ink);font-size:var(--fs-table);font-weight:400}
-/* ---------- 白板（紧接图表；随手记录，按品种自动保存） ---------- */
+/* ---------- 白板（紧接图表；随手记录，自动保存，不再分品种） ---------- */
 .wb{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:0;
  box-shadow:0 1px 2px rgba(15,23,42,.04);overflow:hidden;transition:box-shadow .3s}
 /* 图表记笔记后白板闪一下，提示"记到这里了" */
@@ -127,6 +127,16 @@ td.neg,.neg{color:#b91c1c}                     /* 亏损 */
  padding:11px 13px;overflow-x:auto;font-size:var(--fs-body)}
 #wb-preview blockquote{margin:8px 0;padding:4px 12px;border-left:3px solid #93c5fd;
  background:#f8fafc;color:var(--ink)}
+/* ---------- 笔记行：前缀（市场-交易对-周期）是跳转入口 ----------
+   ★ 2026-12-08：白板不再区分品种，一块板上混着不同品种/周期的笔记，
+     所以每行前缀自带上下文，并且（预览模式下）点了就跳回那根 K 线。
+   ★ 虚线底边是"可点"的暗示，实而不显 —— 白板主体是文字，别抢视线。 */
+.wb-note{margin:6px 0}
+.wb-jump{color:#1d4ed8;cursor:pointer;border-bottom:1px dashed #93c5fd;font-weight:400}
+.wb-jump:hover{background:#eff6ff;border-bottom-color:#2563eb}
+.wb-jump:focus{outline:none;box-shadow:0 0 0 3px rgba(37,99,235,.16);border-radius:4px}
+.wb-note-tag{color:var(--ink-title);font-weight:400}
+.wb-note-time{color:#64748b}
 .wb-empty{color:var(--ink)}
 .wb-foot{padding:9px 14px;border-top:1px solid #eef2f7;background:#fbfcfe;
  font-size:var(--fs-body);color:var(--ink);display:flex;gap:14px;flex-wrap:wrap;
@@ -392,9 +402,10 @@ footer{margin-top:50px;padding-top:18px;border-top:1px solid #e2e8f0;color:var(-
  color:var(--ink-title);outline:none;box-shadow:0 3px 10px rgba(37,99,235,.2);width:150px}
 /* ---------- 图表内「笔记」快速记录框 ----------
    作为白板的快速入口：确定后写入白板，不固定在图上。
-   两种状态（参考 TradingView 文字工具）：
-     · 刚弹出：淡灰【虚线】框，背景透明，按住框内任意处可拖动
-     · 单击后：黑色【实线】框，进入文字编辑，此时不再拖动
+   交互（★ 2026-12-08 按用户要求简化）：
+     · 弹出即【编辑态】：黑实线框、光标已就位、直接可打字 ——
+       不再有"先淡灰虚线、再点一下才可写"的那一步
+     · 拖动改抓【时间标签那一行】（当标题栏），按住它拖即可移动
    宽度 600px；高度固定为 20px 字号下 4 行（不可拉伸）。 */
 .dc-notebox{position:absolute;z-index:30;display:flex;flex-direction:column;
  align-items:flex-end;gap:4px;font-size:var(--fs-body)}
@@ -410,12 +421,12 @@ footer{margin-top:50px;padding-top:18px;border-top:1px solid #e2e8f0;color:var(-
  height:134px;box-sizing:border-box;
  resize:none;
  background:transparent;            /* 透明背景 */
- border:1px dashed #cbd5e1;         /* 未编辑：淡灰虚线框 */
+ border:1px dashed #cbd5e1;         /* 兜底：脚本还没进编辑态时的淡灰虚线 */
  border-radius:4px;padding:6px 9px;
  font-family:inherit;font-size:inherit;line-height:1.5;
  color:var(--ink-title);outline:none;
- box-shadow:none;tab-size:2;cursor:move}
-/* 进入编辑：黑实线，光标变文本。背景保持完全透明 */
+ box-shadow:none;tab-size:2;cursor:text}
+/* 进入编辑：黑实线，光标是文本光标。背景保持完全透明 */
 .dc-notebox.editing textarea{
  border:1px solid #0f172a;border-style:solid;
  background:transparent;cursor:text}
@@ -425,8 +436,11 @@ footer{margin-top:50px;padding-top:18px;border-top:1px solid #e2e8f0;color:var(-
  font-family:inherit;font-size:inherit;padding:4px 16px;border-radius:6px;
  cursor:pointer;line-height:1.4}
 .dc-note-ok:hover{background:#f1f5f9;border-color:#94a3b8}
+/* 时间标签 = 拖动抓手（当标题栏用）：手型光标明示"这里能拖" */
 .dc-note-tip{font-size:var(--fs-table);color:#64748b;margin-right:auto;
- align-self:flex-start;padding-left:2px}
+ align-self:flex-start;padding-left:2px;cursor:grab;
+ -webkit-user-select:none;user-select:none}
+.dc-notebox.dragging .dc-note-tip{cursor:grabbing}
 /* ---------- 图元设置弹窗（TradingView 风格） ----------
    刻意【不加变暗遮罩】：设置 FIB 时要能看清图上每根 K 线的开高低收，
    这对输入坐标很重要。所以遮罩透明，且不吃鼠标事件（点图表仍可用）。 */
@@ -1151,7 +1165,7 @@ footer{margin-top:14px;padding-top:10px}
           <path d="M1.4 2.8h13.2M1.4 6.4h13.2M1.4 9.6h13.2M1.4 13.2h13.2"
                 fill="none" stroke="currentColor" stroke-width="1.25"/>
         </svg></button>
-      <button class="dc-tool" data-tool="text" title="笔记（记到下方白板）">
+      <button class="dc-tool" data-tool="text" title="笔记（Ctrl+左键可直接在图上记，记到下方白板）">
         <svg viewBox="0 0 16 16" aria-hidden="true">
           <path d="M3 3.2h10M8 3.2v9.6M5.6 12.8h4.8" fill="none"
                 stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
@@ -1398,10 +1412,11 @@ footer{margin-top:14px;padding-top:10px}
     <button class="nb-btn danger" id="wb-wipe" title="清空白板">清空</button>
   </div>
   <textarea id="wb-editor" spellcheck="false"
-    placeholder="复盘时随手记…（支持 Markdown）&#10;&#10;## 2024-10-27 空单&#10;- 12H 看跌背离，A/B/C 结构清晰&#10;- B 点柱值上穿 0 轴，C 点勾头触发&#10;- **结论**：信号有效，仓位可再小一点&#10;&#10;内容按品种自动保存，也随画线一起云同步"></textarea>
+    placeholder="复盘时随手记…（支持 Markdown）&#10;&#10;## 2024-10-27 空单&#10;- 12H 看跌背离，A/B/C 结构清晰&#10;- B 点柱值上穿 0 轴，C 点勾头触发&#10;- **结论**：信号有效，仓位可再小一点&#10;&#10;内容全局共用一块，也随画线一起云同步"></textarea>
   <div id="wb-preview"></div>
   <div class="wb-foot">
-    <span>按品种自动保存，并随画线一起云同步。</span>
+    <span>全局共用一块白板（不分品种），并随画线一起云同步。</span>
+    <span>图表记的笔记带前缀「市场-交易对-周期」，预览模式下点前缀可跳到对应 K 线</span>
     <span>支持 Markdown：# 标题、**加粗**、- 列表、&gt; 引用、`代码`、--- 分隔线</span>
   </div>
 </div>
@@ -1414,7 +1429,7 @@ footer{margin-top:14px;padding-top:10px}
 指标：<span id="vk-ind">—</span>　|　
 取数与引导：<code>viewer/</code>　|　
 独立行情看图 · 图表引擎摘录自 <code>model/chart_engine.js</code>　|　
-生成：2026-12-07 23:42
+生成：2026-12-08 18:32
 </div>
 </footer>
 
@@ -2050,9 +2065,9 @@ footer{margin-top:14px;padding-top:10px}
     };
   }
 
-  /* 是否按住了 Z 键（笔记快捷键：Z + 左键）。用普通变量即可 ——
-     它只影响下一次 pointerdown 的分支，不需要触发重绘。 */
-  var zHeld = false;
+  /* 是否按住了 Ctrl（笔记快捷键：Ctrl + 左键；2026-12-08 从 Z 改过来）。
+     用普通变量即可 —— 它只影响下一次 pointerdown 的分支，不需要触发重绘。 */
+  var ctrlHeld = false;
 
   /* ---------------- 状态 ---------------- */
   var st = {
@@ -2358,6 +2373,25 @@ footer{margin-top:14px;padding-top:10px}
     var j = i - 1;
     while (j > 0 && dayOf(j - 1) === dayOf(j)) { j--; }
     return { idx: j, kind: 'nearest' };
+  }
+
+  /* 按日期找到之后，再按时分收敛到那一根（2026-12-08，白板前缀跳转用）。
+     规则：只在【同一天内】移动；取时间戳不晚于目标的最后一根。
+     ★ 该周期的时间戳没有时分（日/周）时不动 —— 一天只有一根，
+       硬按时分找会跑到别的交易日去。 */
+  function refineToClock(f, day, clock) {
+    if (dayOf(f.idx) !== day) { return f; }
+    var d = col('d');
+    if (!d || !d.length) { return f; }
+    var target = parseStamp(day + ' ' + clock);
+    if (!target) { return f; }
+    var best = f.idx;
+    for (var i = f.idx; i < N && dayOf(i) === day; i++) {
+      var t = String(d[i] || '');
+      if (t.indexOf(' ') < 0) { continue; }      /* 该周期没有时分 */
+      if (parseStamp(t) <= target) { best = i; } else { break; }
+    }
+    return { idx: best, kind: f.kind };
   }
 
   /* 'YYYY-MM-DD' 或 'YYYY-MM-DD HH:MM' -> 毫秒时间戳 */
@@ -4929,7 +4963,7 @@ footer{margin-top:14px;padding-top:10px}
          · SUBPATH_LOADER  页面挂了按需取数函数 */
     if (e.altKey && (D.subpath || spState.data || SUBPATH_LOADER)) {
       e.preventDefault();
-      if (st.textBox) { commitTextBox(); }
+      if (st.textBox) { discardTextBox(); }
       var spBar = Math.round(iAt(m.x));
       /* ★ 右侧留白区里点击时 iAt() 会算出 >= N 的下标，
          钳到最后一根 —— 用户的本意是"看这段行情"。 */
@@ -4971,15 +5005,20 @@ footer{margin-top:14px;padding-top:10px}
       startSpBtnRepeat(spBtn === 'prev' ? -1 : 1);
       return;
     }
-    /* ---------------- 笔记（Z + 左键） ----------------
-       按住 Z 再左键单击 = 直接在这个位置开笔记输入框，
+    /* ---------------- 笔记（Ctrl + 左键） ----------------
+       按住 Ctrl 再左键单击 = 直接在这个位置开笔记输入框，
        写完自动回到原来的工具，不必先去点"笔记"工具按钮。
-       行为与笔记工具本身一致：已有输入框则先提交，再开新的。 */
-    if (zHeld) {
+       ★★ 2026-12-08 快捷键由 Z 改为 Ctrl（用户要求）。
+       ★★ 已有输入框时【先丢弃】再开新的：
+          只有点「确定」或按 Enter 才把内容写进白板，
+          其它任何离开方式一律取消，绝不"顺手提交"。
+       ★ 判据同时认 pointerdown 自带的 ctrlKey/metaKey：万一 keydown
+         没收到（焦点在 iframe、系统级按键被吞），按住 Ctrl 点图照样能开。 */
+    if (ctrlHeld || e.ctrlKey || e.metaKey) {
       /* 必须阻止默认行为，否则 mousedown 的默认聚焦会把焦点
          从刚建好的输入框抢回画布 -> 触发 blur -> 输入框被关掉。 */
       e.preventDefault();
-      if (st.textBox) { commitTextBox(); }
+      if (st.textBox) { discardTextBox(); }
       openTextBox(m);
       return;
     }
@@ -5020,7 +5059,7 @@ footer{margin-top:14px;padding-top:10px}
     if (e.shiftKey) {
       /* ① 锁定起点 */
       e.preventDefault();
-      if (st.textBox) { commitTextBox(); }
+      if (st.textBox) { discardTextBox(); }
       st.measure = { i0: Math.round(iAt(m.x)), i1: null, y: m.y, stage: 'start' };
       cv.style.cursor = 'crosshair';
       draw();
@@ -5030,13 +5069,13 @@ footer{margin-top:14px;padding-top:10px}
        从刚建好的输入框抢回画布 -> 触发 blur -> 输入框被关掉（表现为"点击自动取消"）。*/
     if (st.tool === 'text') {
       e.preventDefault();
-      /* 已有一个输入框：这一次点击视为"点别处" -> 先提交它，再开新的 */
-      if (st.textBox) { commitTextBox(); }
+      /* 已有一个输入框：这一次点击视为"点别处" -> 先取消它，再开新的 */
+      if (st.textBox) { discardTextBox(); }
       openTextBox(m);
       return;
     }
-    /* 其它工具：若文字框还开着，先提交（而不是丢弃） */
-    if (st.textBox) { commitTextBox(); }
+    /* 其它工具：若文字框还开着，先取消（★ 不再"顺手提交"） */
+    if (st.textBox) { discardTextBox(); }
     if (st.tool === 'cursor') {
       /* 1) 端点手柄优先（含未选中的图元 —— TradingView 手感：
             直接抓锚点就能改，不必先选中再拖第二次）
@@ -5647,10 +5686,11 @@ footer{margin-top:14px;padding-top:10px}
        · 该时间还没有笔记 -> 在末尾新增一条
        · 该时间已有笔记   -> 弹出原内容进入【修改模式】，原位替换（不改顺序）
        · 修改时清空内容   -> 删除该条
-     交互（参考 TradingView 文字工具）：
-       · 刚弹出 = 淡灰虚线框，按住框内任意处可【拖动】移动位置
-       · 单击后 = 黑色实线框，进入【文字编辑】，此时不再拖动
-       · 位置会记住，下次打开还在那里 */
+     交互（★ 2026-12-08 按用户要求简化为【弹出即可打字】）：
+       · Ctrl + 左键（或笔记工具点一下）= 框弹出，已经选中、已经能打字：
+         黑色实线框，光标就位，键盘直接输入，不再需要"再点一下进编辑"
+       · 按住【时间标签那一行】可拖动框的位置（位置会记住）
+       · Enter 确定，Shift+Enter 换行，Esc 取消 */
   function openTextBox(m) {
     closeTextBox();
     var box = document.createElement('div');
@@ -5727,9 +5767,17 @@ footer{margin-top:14px;padding-top:10px}
     st.textBox = box;
     st.noteTimeLabel = label;
 
-    /* ---- 两态交互 ----
-       editing=false：淡灰虚线框，按住框内任意处可拖动（不聚焦、不选中文字）
-       editing=true ：黑色实线框，进入文字编辑，不再拖动 */
+    /* ---- 弹出即编辑（★ 2026-12-08 用户要求） ----
+       旧交互是"两态"：刚弹出是淡灰虚线框（按住可拖），
+       再点一下才变黑色实线框、进入文字编辑。
+       用户明确不要那多出来的一次点击：Ctrl+左键（或笔记工具点一下）之后，
+       框弹出就该【已经选中、直接能打字】。
+       所以两态合并成一态 —— 弹出时就走 enterEdit(true)，
+       光标已落位，键盘直接可输入。
+
+       ★ 拖动能力没丢，但换了抓手：按住【时间标签那一行】拖。
+         不能在 textarea 上拖了 —— 那是选文字 / 放光标的手势，
+         抢来移动框就没法正常编辑。 */
     var editing = false;
     function enterEdit(focus) {
       if (editing) { return; }
@@ -5745,21 +5793,21 @@ footer{margin-top:14px;padding-top:10px}
       }
     }
 
+    /* ---- 拖动：抓手 = 时间标签那一行（当标题栏用） ---- */
     var dragFrom = null, dragMoved = false;
-    ta.addEventListener('pointerdown', function (ev) {
+    function dragStart(ev) {
       if (ev.button !== 0) { return; }
-      ev.stopPropagation();
-      if (editing) { return; }          /* 编辑态：交给浏览器处理光标/选区 */
-      /* 未编辑：开始拖动。preventDefault 避免聚焦与选中文字 */
+      /* preventDefault 防止拖动时选中 tip 的文字；也防止焦点离开输入框 */
       ev.preventDefault();
+      ev.stopPropagation();
       dragFrom = { x: ev.clientX, y: ev.clientY,
                    bx: parseFloat(box.style.left) || 0,
                    by: parseFloat(box.style.top) || 0 };
       dragMoved = false;
       box.classList.add('dragging');
-      try { ta.setPointerCapture(ev.pointerId); } catch (e) { }
-    });
-    ta.addEventListener('pointermove', function (ev) {
+      try { tip.setPointerCapture(ev.pointerId); } catch (e) { }
+    }
+    function dragMove(ev) {
       if (!dragFrom) { return; }
       ev.stopPropagation();
       var dx = ev.clientX - dragFrom.x, dy = ev.clientY - dragFrom.y;
@@ -5769,37 +5817,56 @@ footer{margin-top:14px;padding-top:10px}
       var ny = clamp(dragFrom.by + dy, L.priceT + 2, L.priceT + L.priceH - bh - 2);
       box.style.left = Math.round(nx) + 'px';
       box.style.top = Math.round(ny) + 'px';
-    });
-    ta.addEventListener('pointerup', function (ev) {
+    }
+    function dragEnd(ev) {
       if (!dragFrom) { return; }
       ev.stopPropagation();
       var wasDrag = dragMoved;
       dragFrom = null;
       box.classList.remove('dragging');
       if (wasDrag) {
-        /* 拖过了：记住位置，不进入编辑 */
+        /* 真拖了才记位置；只是点一下 tip 不算 */
         noteBoxPos = { x: parseFloat(box.style.left) || 0,
                        y: parseFloat(box.style.top) || 0 };
-      } else {
-        /* 没拖（单击）：进入文字编辑 */
-        enterEdit(true);
       }
-    });
-    ta.addEventListener('pointercancel', function () {
-      if (!dragFrom) { return; }
-      dragFrom = null;
-      box.classList.remove('dragging');
-    });
+    }
+    tip.addEventListener('pointerdown', dragStart);
+    tip.addEventListener('pointermove', dragMove);
+    tip.addEventListener('pointerup', dragEnd);
+    tip.addEventListener('pointercancel', dragEnd);
 
-    /* 已有笔记（修改模式）：直接进编辑态，省一次点击 */
-    if (existing) { enterEdit(false); }
+    /* ★ 弹出即进入编辑态（新建 / 修改已有笔记都一样，只是光标位置不同）。
+       ★ 必须在 box 已插入 DOM 之后调用，否则 focus 不生效。 */
+    enterEdit(true);
+
+    /* ★★ 再补一次焦点（2026-12-08，用户实测反馈"框出来了但还得点一下"）。
+       原因：pointerdown 的默认行为（画布聚焦 / 触摸设备的合成事件 /
+       输入法环境）可能在首次 focus 之后把焦点抢走，表现就是
+       框（黑实线）明明已是编辑态，却打不了字。
+       setTimeout(0) 排在那些默认行为之后，只在焦点确实丢了时才补，
+       不会打断用户已经开始的输入。 */
+    setTimeout(function () {
+      if (!st.textBox || st.textBox !== box) { return; }
+      if (document.activeElement === ta) { return; }
+      try {
+        ta.focus();
+        var at2 = existing ? ta.value.length : 0;
+        ta.setSelectionRange(at2, at2);
+      } catch (e) { }
+    }, 0);
 
     function submit() {
       var txt = (ta.value || '').trim();
       st.textBox = null;
       box.remove();
-      /* 交给白板：有内容则新增/替换；原本有笔记但现在清空 -> 删除 */
-      pushNoteToWhiteboard(label, txt, !!existing);
+      /* ★★ 2026-12-08：空内容不是笔记 —— 新建时【什么都不写】。
+         以前这里无条件送白板，而白板段会把"前缀 + 时间"当成一行
+         记下来，于是"点开框、什么都没写、再点确定"也会多出一条空记录。
+         用户反馈的"只要点开了就一定存"就是这条路径。
+         ★ 修改模式下清空内容仍是"删除该条"，要照旧送过去。 */
+      if (txt || existing) {
+        pushNoteToWhiteboard(label, txt, !!existing);
+      }
       backToCursor();
       draw();
     }
@@ -5842,26 +5909,19 @@ footer{margin-top:14px;padding-top:10px}
     return full;
   }
 
-  /* 在白板文本里按时间找已有笔记。
-     行格式（见白板段）：`2023-02-21 08:00  内容`，条目之间空一行。
-     返回 {text, start, end} 或 null。 */
+  /* 在白板文本里找【当前品种+周期】下、该时间的已有笔记。
+     行格式（见白板段，2026-12-08 起带前缀）：
+       `币安-BTCUSDT-日 2023-02-21 08:00  内容`
+     返回 {text, start, end} 或 null。
+
+     ★ 实现挪到白板段（它才知道前缀与上下文），这里只做转发：
+       两段作用域不相通，但白板段在本文件后面，运行时已经就绪。
+     ★ 为什么必须连前缀一起比：白板不再按品种分块，
+       同一天同一时刻在别的品种上也记过一条，只按时间找会顶掉别人的内容。 */
   function findNoteByTime(label) {
-    var el = document.getElementById('wb-editor');
-    if (!el || !label) { return null; }
-    var txt = el.value || '';
-    if (!txt) { return null; }
-    /* 逐行找以该时间开头的行 */
-    var lines = txt.split('\n');
-    var offset = 0;
-    for (var i = 0; i < lines.length; i++) {
-      var ln = lines[i];
-      var at = offset;
-      offset += ln.length + 1;             /* +1 = 换行符 */
-      if (ln.indexOf(label) !== 0) { continue; }
-      /* 时间后面应是分隔（空格）或行尾，避免 08:00 误配 08:001 */
-      var rest = ln.slice(label.length);
-      if (rest && !/^\s/.test(rest)) { continue; }
-      return { text: rest.replace(/^\s+/, ''), start: at, end: at + ln.length };
+    var ns = window.DIVCHART_NS && window.DIVCHART_NS.Note;
+    if (ns && typeof ns.findByTime === 'function') {
+      try { return ns.findByTime(label); } catch (e) { }
     }
     return null;
   }
@@ -5898,6 +5958,22 @@ footer{margin-top:14px;padding-top:10px}
       st.noteCancel = null;
     }
   }
+
+  /* ★★ 点框外 = 取消（2026-12-08 用户要求，改回"显式提交"语义）
+     规则一句话：
+       只有【确定按钮】和【Enter】会把内容写进白板；
+       其它任何离开方式（点画布别处、切工具、Alt+点击、Ctrl+左键换位置）
+       一律当作取消 —— 框关掉，白板一个字也不动。
+     ★ 为什么必须补这条全局监听：画布自己的 pointerdown 在各分支里
+       会"先把还开着的框处理掉"，光改那几处容易漏（新加交互就可能又
+       顺手提交一次）。这里在【捕获阶段】先把框办掉，后面所有分支
+       看到的都是"没有框"，从根本上堵住隐式写入。
+     ★ 点框内部（时间标签拖动、确定按钮、textarea）不算框外，直接放行。 */
+  document.addEventListener('pointerdown', function (e) {
+    if (!st.textBox) { return; }
+    if (st.textBox.contains(e.target)) { return; }
+    discardTextBox();
+  }, true);
 
   /* ---------------- 命中测试 ---------------- */
 
@@ -6602,37 +6678,39 @@ footer{margin-top:14px;padding-top:10px}
     }
   });
 
-  /* ---------------- 笔记快捷键：按住 Z + 左键 ----------------
+  /* ---------------- 笔记快捷键：按住 Ctrl + 左键（2026-12-08 由 Z 改） ----------------
      用 document 级监听而不是画布级：
        · 鼠标可能停在画布外（比如刚从工具按钮移开），
-         只有 document 才能保证按下 Z 一定被记录；
-       · Z 不参与输入法/文本输入，直接按物理键位判断即可。
-     注意：在输入框（笔记 textarea、白板）里打字时不能触发，
-     否则用户写字母 z 就会被当成快捷键 —— 用 isTyping() 挡掉。 */
+         只有 document 才能保证"按下 Ctrl"一定被记录；
+       · Ctrl 是修饰键，本身不产生文本，不会和输入法打架。
+     注意两件事：
+       · 在输入框（笔记 textarea、白板）里按 Ctrl 不能触发 ——
+         用 isTyping() 挡掉；但【松开】不挡，否则焦点在框里松开 Ctrl
+         会留下 ctrlHeld=true，之后点画布莫名弹笔记框。
+       · Mac 上同时认 Cmd（Meta）：Mac 的 Ctrl+左键 是系统级"次要点击"，
+         会被浏览器当右键菜单，不可用。 */
   function isTyping(el) {
     if (!el) { return false; }
     var t = (el.tagName || '').toLowerCase();
     return t === 'input' || t === 'textarea' || t === 'select' || el.isContentEditable;
   }
+  function isNoteModKey(k) { return k === 'Control' || k === 'Meta'; }
   document.addEventListener('keydown', function (e) {
+    if (!isNoteModKey(e.key)) { return; }
+    if (e.altKey) { return; }          /* Ctrl+Alt 是系统快捷键，不抢 */
     if (isTyping(e.target)) { return; }
-    if (e.key === 'z' || e.key === 'Z') {
-      /* 带 Ctrl/Meta 时是撤销等浏览器快捷键，不抢 */
-      if (e.ctrlKey || e.metaKey || e.altKey) { return; }
-      zHeld = true;
-      cv.style.cursor = 'text';          /* 给一个"可以写字了"的视觉提示 */
-    }
+    ctrlHeld = true;
+    cv.style.cursor = 'text';          /* 给一个"可以写字了"的视觉提示 */
   });
   document.addEventListener('keyup', function (e) {
-    if (e.key === 'z' || e.key === 'Z') {
-      zHeld = false;
-      cv.style.cursor = (st.tool === 'cursor') ? 'grab' : 'crosshair';
-    }
+    if (!isNoteModKey(e.key)) { return; }
+    ctrlHeld = false;
+    cv.style.cursor = (st.tool === 'cursor') ? 'grab' : 'crosshair';
   });
-  /* 切到别的窗口/标签页时 keyup 收不到，回来会一直以为 Z 按着 —— 强制复位 */
+  /* 切到别的窗口/标签页时 keyup 收不到，回来会一直以为 Ctrl 按着 —— 强制复位 */
   window.addEventListener('blur', function () {
-    if (!zHeld) { return; }
-    zHeld = false;
+    if (!ctrlHeld) { return; }
+    ctrlHeld = false;
     cv.style.cursor = (st.tool === 'cursor') ? 'grab' : 'crosshair';
   });
   function panV(dir) {
@@ -7091,12 +7169,20 @@ footer{margin-top:14px;padding-top:10px}
     findDateIndex: function (d) {
       return locateDate(String(d || '').trim());
     },
+    /* ★★ 2026-12-08：接受 `YYYY-MM-DD` 或 `YYYY-MM-DD HH:MM`。
+      为什么加时分：白板的笔记前缀要"点击直接跳到对应的那根 K 线"，
+      日内周期的同一日有多根（6时/8时/12时），只给日期只能落到当天第一根。
+      带时分的定位：先按日期找（locateDate），再在该日内找
+      【不晚于该时分】的最后一根 —— 时间戳若因数据源口径差几分钟
+      （如 08:00 与 07:59），也能落到同一个交易日内的那根。 */
     gotoDate: function (d) {
-      var s = String(d || '').trim();
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+      var s = String(d || '').trim().replace(/\s+/g, ' ');
+      var m = /^(\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))?$/.exec(s);
+      if (!m) {
         return { ok: false, reason: N ? 'bad' : 'empty' };
       }
-      var f = locateDate(s);
+      var day = m[1], clock = m[2] || '';
+      var f = locateDate(day);
       if (f.idx < 0) { return { ok: false, reason: 'empty' }; }
       if (f.kind === 'before') {
         return { ok: false, reason: 'before', first: dayOf(0), last: dayOf(N - 1) };
@@ -7104,6 +7190,7 @@ footer{margin-top:14px;padding-top:10px}
       if (f.kind === 'after') {
         return { ok: false, reason: 'after', first: dayOf(0), last: dayOf(N - 1) };
       }
+      if (clock) { f = refineToClock(f, day, clock); }
       /* 目标居中：iAt(绘图区中心) === idx ⇒ start = idx - count/2 + 0.5
          ★ 可以是负数（左侧留白）—— 最早那根也能真正居中，
            clampView 的下限是 -count/2，不会滑空。
@@ -7118,6 +7205,7 @@ footer{margin-top:14px;padding-top:10px}
       var mid = st.start + st.count / 2 - 0.5;
       return {
         ok: true, idx: f.idx, kind: f.kind, date: s, barDate: dayOf(f.idx),
+        barTime: (col('d') && col('d')[f.idx]) || '',
         start: Math.round(st.start * 100) / 100, count: Math.round(st.count),
         centered: Math.abs(mid - f.idx) < 0.51, N: N
       };
@@ -8026,63 +8114,313 @@ footer{margin-top:14px;padding-top:10px}
      白板持久化（★ 2026-10-19 新增；此前是【刻意不存】的）
      ==========================================================================
      旧行为：白板内容只在内存里，刷新即丢，靠"导出 HTML"自己保存。
-     现在：按【品种】自动存 localStorage，不再按周期分。
+     现在：自动存 localStorage。
 
-     ★ 键名：'divchart:' + 品种键 + '__wb'
-       品种键从 D.key（v_<CODE>_<TF>）里去掉周期后缀得到，
-       例如 v_600519_day -> v_600519，键名 divchart:v_600519__wb。
-       为什么加 __wb 后缀而不是直接用 divchart:v_600519：
-         那个键存的是【JSON 图元】({v:2, drawings:[...]})，
+     ★★ 2026-12-08 按用户要求：【不再区分品种】。
+        改前是"一个品种一块"（v_600519__wb / v_BTCUSDT__wb …），
+        切品种就换一块，笔记散在各处。现在整站只有一块白板。
+        键名固定：'divchart:whiteboard__wb'。
+
+       为什么加 __wb 后缀而不是直接用 divchart:whiteboard：
+         那个系列存的是【JSON 图元】({v:2, drawings:[...]})，
          而白板是【纯文本 Markdown】。混进同一个键会让
          parseDrawStore() 解析失败，【画线数据会被当成坏档丢掉】。
        加后缀后两者互不干扰，又共用 divchart: 前缀 ——
        云同步按前缀扫描，白板因此【自动】跟画线一起备份，不用改同步逻辑。
 
-     ★★ 2026-12-07 按用户要求：白板文字不再跟周期绑定。
-       同一只股票的日线/周线/12 时看的是同一块白板，切换周期不丢。
-       旧版按周期存的键不再读取；首次打开时会从同名品种的旧键里
-       取【最长的一份】迁到新键（保留历史内容，不丢）。
+     ★ 旧键（按品种、更早按周期）不删除：首次改版时把它们的内容
+       去重合并进全局键（见 migrateLegacyWhiteboard），用户历史笔记不丢。
      ========================================================================== */
-  function wbSymbolKey() {
-    var raw = String(D.key || 'default');
-    var tf = String(D.tf || '');
-    if (tf && raw.slice(-(tf.length + 1)) === '_' + tf) {
-      raw = raw.slice(0, -(tf.length + 1));
-    } else {
-      raw = raw.replace(/_(6h|8h|12h|day|week|month)$/i, '');
-    }
-    return raw || 'default';
-  }
-  function wbKey() { return 'divchart:' + wbSymbolKey() + '__wb'; }
+  var WB_KEY = 'divchart:whiteboard__wb';
+  var WB_SUFFIX = '__wb';
+  var WB_MIGRATED_KEY = 'divchart:wbMigrated';
+  function wbKey() { return WB_KEY; }
 
-  /* 导出/标题用：去掉 whiteboard_title 中间的周期段（CODE · TF · 源）。
-     白板现在按品种共享，标题里再写周期会让人误以为还是按周期分的。 */
-  function wbTitle() {
-    var t = String(D.whiteboard_title || '');
-    if (!t) { return D.key || '白板'; }
-    var parts = t.split(' · ');
-    if (parts.length >= 3) { return parts[0] + ' · ' + parts[parts.length - 1]; }
-    return t;
-  }
+  /* 白板现在全局唯一，导出标题/文件名不再带品种与周期。 */
+  function wbTitle() { return '全部品种'; }
 
-  /* 从旧版"按周期"的白板键里挑最长的一份，迁到新的按品种键。
-     只在当前品种的新键不存在时执行一次；旧键保留不删，
-     避免另一台机器/云端仍引用旧键时丢内容。 */
+  /* 首次改版：把所有旧白板键（按品种 / 更早按周期）的内容去重合并到全局键。
+     只做一次 —— WB_MIGRATED_KEY 是"已迁移"标记。
+     ★ 为什么必须有标记：用户清空白板 -> 全局键被删 -> 没标记的话
+       下次打开又把旧品种内容灌回来，"清空"就成了假动作。
+     ★ 旧键保留不删：云端另一台机器可能还在用它们，删了会让那边丢内容；
+       而且画线同步只认 __wb 后缀，留着不影响读取。 */
   function migrateLegacyWhiteboard() {
     try {
-      if (localStorage.getItem(wbKey()) !== null) { return; }
-      var prefix = 'divchart:' + wbSymbolKey() + '_';
-      var best = '';
+      if (localStorage.getItem(WB_MIGRATED_KEY)) { return; }
+      var keys = [];
       for (var i = 0; i < localStorage.length; i++) {
         var k = localStorage.key(i);
-        if (!k || k.indexOf(prefix) !== 0) { continue; }
-        if (k.slice(-4) !== '__wb') { continue; }
-        var v = localStorage.getItem(k) || '';
-        if (v.length > best.length) { best = v; }
+        if (!k || k.indexOf('divchart:') !== 0) { continue; }
+        if (k === WB_KEY) { continue; }
+        if (k.slice(-WB_SUFFIX.length) !== WB_SUFFIX) { continue; }
+        keys.push(k);
       }
-      if (best) { localStorage.setItem(wbKey(), best); }
+      keys.sort();                     /* 顺序稳定，合并结果可复现 */
+      var seen = {}, blocks = [];
+      for (var j = 0; j < keys.length; j++) {
+        var v = localStorage.getItem(keys[j]);
+        if (v === null || v === undefined) { continue; }
+        var s = String(v).replace(/^\s+|\s+$/g, '');
+        if (!s || seen[s]) { continue; }
+        seen[s] = 1;
+        blocks.push(s);
+      }
+      localStorage.setItem(WB_MIGRATED_KEY, '1');
+      /* 已经有全局内容就不覆盖（例如另一台机器的云端内容先到了） */
+      if (!blocks.length || localStorage.getItem(WB_KEY)) { return; }
+      localStorage.setItem(WB_KEY, blocks.join('\n\n---\n\n'));
     } catch (e) { }
   }
+
+  /* ==========================================================================
+     笔记行前缀：市场-交易对-周期（★ 2026-12-08 按用户要求新增）
+     ==========================================================================
+     白板改为全局唯一之后，一块板上会同时出现不同品种/周期的笔记。
+     所以每条笔记必须自带上下文，否则回头看不知道说的是谁：
+         `币安-BTCUSDT-日 2026-11-25  内容`
+         `美股-英伟达-日 2026-11-23  内容`
+
+     ★★ 写法统一取【图表上现成的写法】，不另造一套：
+         市场 —— 顶栏来源下拉 / 自选分组抬头（币安 欧易 期货 A股 美股）
+         周期 —— 顶栏周期分段按钮（6时 8时 12时 日 周）
+         交易对 —— 顶栏品种名（自选条目里的中文名优先，没有则用代码）
+
+     ★ 前缀在【预览】模式下是可点的跳转入口（见 renderNoteLine），
+       点击回到写下这条笔记时的那根 K 线。
+     ========================================================================== */
+  var MARKET_NAME = { binance: '币安', okx: '欧易', future: '期货',
+                      astock: 'A股', us: '美股' };
+  var TF_NAME = { '6h': '6时', '8h': '8时', '12h': '12时',
+                  'day': '日', 'week': '周', 'month': '月' };
+  var TF_BY_NAME = {};
+  (function () { for (var k in TF_NAME) { TF_BY_NAME[TF_NAME[k]] = k; } })();
+
+  /* 名称 -> 代码的反查表（跨品种跳转要用）。
+     前缀里显示的是中文名（如"英伟达"），而跳转 URL 需要代码（NVDA），
+     所以每次打开页面把当前品种登记进来，按【市场|名称】索引。
+     ★ 键名不以 __wb 结尾，云同步不会把它当白板（见 chart_view.py 的
+       TEMPLATE_KEYS，已显式排除它，不会混进画线备份）。 */
+  var NOTE_MAP_KEY = 'divchart:noteMap';
+
+  function curD() { return window.__DIV_DATA__ || D || {}; }
+
+  function curMarketKey() {
+    return String(window.__VIEWER_MARKET__ || '').toLowerCase();
+  }
+  function curTfKey() {
+    var t = String(curD().tf || '').toLowerCase();
+    if (!TF_NAME[t]) {
+      var k = String(curD().key || ''), j = k.lastIndexOf('_');
+      if (j >= 0) { t = k.slice(j + 1).toLowerCase(); }
+    }
+    return TF_NAME[t] ? t : '';
+  }
+  function curCode() {
+    var c = window.__VIEWER_CUR__ || {};
+    return String(c.code || '').trim();
+  }
+  function curName() {
+    var c = window.__VIEWER_CUR__ || {};
+    var nm = String(c.name || '').trim();
+    var code = curCode();
+    if (nm && nm !== code) { return nm; }
+    return code || nm;
+  }
+
+  function readNoteMap() {
+    try {
+      var o = JSON.parse(localStorage.getItem(NOTE_MAP_KEY) || 'null');
+      return (o && typeof o === 'object') ? o : {};
+    } catch (e) { return {}; }
+  }
+  function writeNoteMap(m) {
+    try { localStorage.setItem(NOTE_MAP_KEY, JSON.stringify(m)); } catch (e) { }
+  }
+  /* 登记当前品种（页面加载时调一次）。
+     ★ 索引键用【显示名】而不是内部市场键（binance/okx…）——
+       前缀里写的、"解析"出来的都是显示名（币安/欧易…），
+       两边不一致的话查不到代码，前缀就永远不可点（实测踩过）。 */
+  function registerCurNote() {
+    var code = curCode();
+    if (!code) { return; }
+    var nm = curName();
+    if (!nm) { return; }
+    var mkKey = curMarketKey();
+    var mkTxt = MARKET_NAME[mkKey] || '?';
+    var m = readNoteMap();
+    var key = mkTxt + '|' + nm;
+    var cur = m[key];
+    if (cur && cur.code === code) { return; }    /* 没变就不写盘 */
+    m[key] = { code: code, src: mkKey, at: Date.now() };
+    /* 防膨胀：只留最近 300 条 */
+    var keys = Object.keys(m);
+    if (keys.length > 300) {
+      keys.sort(function (a, b) { return (m[a].at || 0) - (m[b].at || 0); });
+      for (var i = 0; i < keys.length - 300; i++) { delete m[keys[i]]; }
+    }
+    writeNoteMap(m);
+  }
+  function noteMapLookup(market, name) {
+    var m = readNoteMap();
+    var mk = market || '?';
+    var rec = m[mk + '|' + name];
+    if (rec) { return rec; }
+    /* 市场没写进前缀（报告场景）时，按名称在所有市场里找唯一一条 */
+    if (!market) {
+      var hit = null, n = 0;
+      for (var k in m) {
+        if (k.slice(k.indexOf('|') + 1) === name) { hit = m[k]; n++; }
+      }
+      if (n === 1) { return hit; }
+    }
+    return null;
+  }
+
+  /* 当前上下文的完整前缀文本（市场-名称-周期）。
+     ★ 拿不到品种名就返回空串（回测报告等没有 __VIEWER_CUR__ 的场景）——
+       宁可不写前缀，也不要写出一个半截的"日"，
+       那种行既解析不回去，还会让笔记看起来像坏数据。 */
+  function notePrefixText() {
+    var nm = curName();
+    if (!nm) { return ''; }
+    var parts = [];
+    var mk = MARKET_NAME[curMarketKey()];
+    if (mk) { parts.push(mk); }
+    parts.push(nm);
+    var tf = TF_NAME[curTfKey()];
+    if (tf) { parts.push(tf); }
+    return parts.join('-');
+  }
+
+  /* 解析一条笔记行。返回
+       { prefix, market, name, tfShort, time, text, start, end }
+     或 null（不是笔记行）。
+     ★ name 允许含连字符（欧易是 BTC-USDT-SWAP），所以用【非贪婪 +
+       周期短名右锚】来切，不能按 '-' 分段。
+     ★ 内容前只要求【一个及以上】空格：程序写入固定是两个，
+       但用户手敲的行常常只打一个 —— 一个空格就认不出来会让
+       "可点的前缀"时灵时不灵，比不解压还难理解。 */
+  var NOTE_RE = (function () {
+    var mk = '币安|欧易|期货|A股|美股';
+    return new RegExp('^((?:' + mk + ')-)?(.+?)-(6时|8时|12时|日|周) '
+      + '(\\d{4}-\\d{2}-\\d{2}(?: \\d{2}:\\d{2})?)(?: +(.*))?$');
+  })();
+
+  function parseNoteLine(line) {
+    var s = String(line || '');
+    var m = NOTE_RE.exec(s);
+    if (!m) { return null; }
+    var marketTxt = m[1] ? m[1].slice(0, -1) : '';
+    return {
+      prefix: (marketTxt ? marketTxt + '-' : '') + m[2] + '-' + m[3],
+      market: marketTxt,
+      name: m[2],
+      tfShort: m[3],
+      time: m[4],
+      text: m[5] || ''
+    };
+  }
+
+  /* 拼一条笔记行（写入白板用）：`前缀 时间  内容` */
+  function buildNoteLine(prefix, stamp, text) {
+    if (!stamp) { return String(text || '').trim(); }
+    var head = (prefix ? prefix + ' ' : '') + stamp;
+    return head + (text ? '  ' + text : '');
+  }
+
+  /* 在白板里按【当前前缀 + 时间】找已有笔记，供图表笔记框进入"修改模式"。
+     返回 { text, start, end } 或 null。
+     ★ 必须同时比对前缀：白板全局之后，同一天同一时刻在别的品种上
+       也记过一条，只按时间找会把别人的内容顶掉。 */
+  function findNoteByTime(time) {
+    var want = String(time || '').trim();
+    if (!want) { return null; }
+    var pre = notePrefixText();
+    var txt = ta.value || '';
+    if (!txt) { return null; }
+    var lines = txt.split('\n'), off = 0;
+    for (var i = 0; i < lines.length; i++) {
+      var ln = lines[i], at = off;
+      off += ln.length + 1;                    /* +1 = 换行符 */
+      var nt = parseNoteLine(ln);
+      if (!nt) { continue; }
+      if (nt.prefix !== pre || nt.time !== want) { continue; }
+      return { text: nt.text, start: at, end: at + ln.length };
+    }
+    return null;
+  }
+
+  /* 预览里把笔记行渲染成「可点的前缀 + 时间 + 内容」。
+     withLink=false 时（导出 HTML）前缀渲染成不会点错的纯标签。
+     ★ 还要求本页是【看图器】：回测报告里也内联了引擎与白板，
+       但那里没有 __VIEWER_CFG__，点前缀会把报告页重载成 ?code=…，
+       属于"点了反而更糟"。报告页只显示成标签。 */
+  function renderNoteLine(nt, withLink) {
+    var tfKey = TF_BY_NAME[nt.tfShort] || '';
+    var rec = noteMapLookup(nt.market, nt.name);
+    var canJump = !!(withLink && rec && rec.code && window.__VIEWER_CFG__);
+    var open, close;
+    if (canJump) {
+      open = '<span class="wb-jump" role="link" tabindex="0"'
+        + ' data-code="' + esc(rec.code) + '"'
+        + ' data-src="' + esc(rec.src || '') + '"'
+        + ' data-tf="' + esc(tfKey) + '"'
+        + ' data-at="' + esc(nt.time) + '"'
+        + ' title="点击跳到这根 K 线：' + esc(nt.prefix) + ' ' + esc(nt.time) + '"'
+        + '>';
+      close = '</span>';
+    } else {
+      open = '<span class="wb-note-tag">';
+      close = '</span>';
+    }
+    return '<p class="wb-note">' + open + esc(nt.prefix) + close
+      + ' <span class="wb-note-time">' + esc(nt.time) + '</span>'
+      + (nt.text ? '  ' + inline(nt.text) : '') + '</p>';
+  }
+
+  /* 点到前缀 -> 回到那根 K 线。
+     同品种同周期【就地跳转】（不重载页面）；其余情况整页跳转，
+     新页面带 ?at=，由 boot 在出图后定位（太早会自动补历史）。 */
+  function jumpFromNote(el) {
+    var code = el.getAttribute('data-code') || '';
+    var src = el.getAttribute('data-src') || '';
+    var tf = el.getAttribute('data-tf') || '';
+    var at = el.getAttribute('data-at') || '';
+    if (!code) { return; }
+    var sameCode = String(curCode()).toLowerCase() === code.toLowerCase();
+    var sameTf = String(curTfKey()) === String(tf).toLowerCase();
+    if (sameCode && sameTf && window.DIVCHART
+        && typeof DIVCHART.gotoDate === 'function') {
+      var r = DIVCHART.gotoDate(at);
+      if (r && r.ok) {
+        flashWhiteboard();
+        return;
+      }
+      /* 目标早于已加载数据 / 其他越界：交给整页跳转去补历史 */
+    }
+    var q = new URLSearchParams();
+    q.set('code', code);
+    if (src && src !== '?') { q.set('src', src); }
+    if (tf) { q.set('tf', tf); }
+    if (at) { q.set('at', at); }
+    location.search = '?' + q.toString();
+  }
+
+  /* 预览区的点击/回车都走这里（事件委托：预览区每次重绘 innerHTML 重建） */
+  function onPreviewActivate(e) {
+    if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') { return; }
+    var el = e.target;
+    while (el && el !== pv) {
+      if (el.classList && el.classList.contains('wb-jump')) { break; }
+      el = el.parentNode;
+    }
+    if (!el || el === pv) { return; }
+    e.preventDefault();
+    jumpFromNote(el);
+  }
+  pv.addEventListener('click', onPreviewActivate);
+  pv.addEventListener('keydown', onPreviewActivate);
 
   var wbSaveTimer = null;
   /* ★ 真正落盘的那一段（被防抖计时器和 defer() 共用）。
@@ -8148,7 +8486,10 @@ footer{margin-top:14px;padding-top:10px}
     s = s.replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>');
     return s;
   }
-  function mdToHtml(src) {
+  /* opts.links：前缀是否可点（预览 true，导出 HTML false）。
+     ★ 导出件里没有引擎，做成可点会是个死链接，不如渲染成纯标签。 */
+  function mdToHtml(src, opts) {
+    var withLink = !!(opts && opts.links);
     var lines = String(src || '').replace(/\r\n?/g, '\n').split('\n');
     var out = [], i = 0, inCode = false, buf = [], list = null;
     function closeList() { if (list) { out.push('</' + list + '>'); list = null; } }
@@ -8189,6 +8530,10 @@ footer{margin-top:14px;padding-top:10px}
         i++; continue;
       }
       closeList();
+      /* ★ 笔记行（前缀-时间-内容）单独渲染：前缀是跳转入口。
+         其它普通段落仍按原样走 inline()，不受影响。 */
+      var nt = parseNoteLine(ln);
+      if (nt) { out.push(renderNoteLine(nt, withLink)); i++; continue; }
       out.push('<p>' + inline(ln) + '</p>');
       i++;
     }
@@ -8207,7 +8552,9 @@ footer{margin-top:14px;padding-top:10px}
     if (bView) { bView.classList.toggle('on', !on); }
     if (!on) {
       var t = ta.value.trim();
-      pv.innerHTML = t ? mdToHtml(ta.value) : '<p class="wb-empty">（还没有内容）</p>';
+      pv.innerHTML = t
+        ? mdToHtml(ta.value, { links: true })
+        : '<p class="wb-empty">（还没有内容）</p>';
     }
   }
   if (bEdit) { bEdit.addEventListener('click', function () { showEdit(true); }); }
@@ -8266,7 +8613,9 @@ footer{margin-top:14px;padding-top:10px}
   /* ---------------- 导出 HTML ---------------- */
   bind('wb-export', function () {
     var title = wbTitle();
-    var body = ta.value.trim() ? mdToHtml(ta.value) : '<p class="wb-empty">（空白）</p>';
+    var body = ta.value.trim()
+      ? mdToHtml(ta.value, { links: false })     /* 导出件没有引擎，不做死链接 */
+      : '<p class="wb-empty">（空白）</p>';
     /* 导出件沿用白板当前的字体/字号，打开后视觉一致 */
     var FONT_CSS = 'body{font-family:"叶立群几何体测试版","叶立群几何体",' +
       'ui-sans-serif,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}';
@@ -8314,7 +8663,7 @@ footer{margin-top:14px;padding-top:10px}
     var a = document.createElement('a');
     var url = URL.createObjectURL(new Blob([doc], { type: 'text/html;charset=utf-8' }));
     a.href = url;
-    a.download = 'whiteboard_' + String(wbSymbolKey() || 'default').replace(/[\\/:*?"<>|]/g, '_') + '.html';
+    a.download = 'whiteboard.html';
     document.body.appendChild(a); a.click();
     setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 0);
   });
@@ -8375,45 +8724,41 @@ footer{margin-top:14px;padding-top:10px}
 
   /* ---------------- 图表「笔记」→ 白板 ----------------
      图表里点一下写的内容，通过 divchart:note 事件送到这里。
-     行格式：`2023-02-21 08:00  内容`（不带列表符号，时间直接开头）
+     行格式（★ 2026-12-08 加前缀，白板不再区分品种）：
+       `币安-BTCUSDT-日 2023-02-21  内容`
+     前缀 = 市场-交易对-周期，写法与图表上一致；内容前是两个空格。
      排版：每条之间空一行。
-     同一时间：
+     同一【前缀 + 时间】：
        · replace=true 且有内容 -> 原位替换（保持原有顺序）
        · replace=true 且内容为空 -> 删除该条
-       · replace=false -> 在末尾新增 */
+       · replace=false -> 在末尾新增
+     ★ 为什么必须带前缀：白板全局之后，不同品种的笔记混在一处，
+       只按时间定位会把别的品种的同日笔记顶掉。 */
   window.addEventListener('divchart:note', function (ev) {
     var d = (ev && ev.detail) || {};
     var stamp = String(d.time || '').trim();
     var text = String(d.text || '').trim();
     var isReplace = !!d.replace;
 
-    /* 新的一行：时间 + 两个空格 + 内容（无内容时只有时间，便于删除） */
-    var line = stamp ? (stamp + (text ? '  ' + text : '')) : text;
+    var prefix = notePrefixText();
+    /* 新的一行：前缀 + 空格 + 时间 + 两个空格 + 内容 */
+    var line = buildNoteLine(prefix, stamp, text);
 
     if (isReplace && stamp) {
-      /* 找到原位置，整行替换（不改顺序） */
-      var found = (function () {
-        var lines = ta.value.split('\n');
-        var off = 0;
-        for (var i = 0; i < lines.length; i++) {
-          var ln = lines[i], at = off;
-          off += ln.length + 1;
-          if (ln.indexOf(stamp) !== 0) { continue; }
-          var rest = ln.slice(stamp.length);
-          if (rest && !/^\s/.test(rest)) { continue; }
-          return { start: at, end: at + ln.length };
-        }
-        return null;
-      })();
+      /* 找到原位置（同前缀 + 同时间），整行替换（不改顺序） */
+      var found = findNoteByTime(stamp);
 
       if (found) {
         if (!text) {
           /* 清空内容 = 删除该条。
              按【段落】重组（条目之间是空行），这样删首条/中间/末条
-             都不会留下多余的空行。 */
+             都不会留下多余的空行。只删前缀和时间都对得上的那一段 ——
+             同一天在别的品种记的笔记不能被误删。 */
           var paras = ta.value.split(/\n{2,}/);
           var kept = paras.filter(function (p) {
-            return p.replace(/\s+$/, '').indexOf(stamp) !== 0;
+            var nt = parseNoteLine(p.replace(/\s+$/, ''));
+            if (!nt) { return true; }
+            return !(nt.prefix === prefix && nt.time === stamp);
           });
           ta.value = kept.join('\n\n').replace(/^\n+|\n+$/g, '');
         } else {
@@ -8440,7 +8785,7 @@ footer{margin-top:14px;padding-top:10px}
     }
     ta.scrollTop = ta.scrollHeight;
     /* ★ 2026-10-19：改为落盘。旧注释写的是"刻意不自动保存"，
-       那是复盘工具时期的取舍；现在与画线对齐，按品种周期自动存。 */
+       那是复盘工具时期的取舍；现在自动存（全局一块，随画线云同步）。 */
     if (pv.classList.contains('on')) { showEdit(true); }
     saveWhiteboard();
     flashWhiteboard();
@@ -8473,6 +8818,10 @@ footer{margin-top:14px;padding-top:10px}
   ta.addEventListener('input', saveWhiteboard);
 
   /* ---------------- 初始化 ---------------- */
+  /* ★ 登记当前品种：笔记前缀里写的是中文名，跳转要的是代码，
+     两者靠这张表对上（见 registerCurNote）。 */
+  try { registerCurNote(); } catch (e) { }
+
   /* ★ 先读存档再显示（2026-10-19）。顺序不能反：
      若先 showEdit 再填值，预览区会先用空内容渲染一次。 */
   loadWhiteboard();
@@ -8480,7 +8829,9 @@ footer{margin-top:14px;padding-top:10px}
 
   /* ★ 对外暴露（供调试与云同步后刷新）：
      - reload()：从 localStorage 重新读（云端下载写完后调用）
-     - key()   ：当前白板用的存储键（测试/排查用）
+     - key()   ：白板用的存储键（测试/排查用；2026-12-08 起全局唯一）
+     - Note    ：笔记行格式的唯一实现（前缀生成 / 按时间查找），
+                 引擎第 2 段的笔记框通过它进入"修改模式"。
      - D.changed 标记：切换品种时由 loadPayload 重建页面，无需处理。 */
   window.DIVCHART_NS = window.DIVCHART_NS || {};
   window.DIVCHART_NS.Whiteboard = {
@@ -8498,6 +8849,15 @@ footer{margin-top:14px;padding-top:10px}
       wbFlush();
     },
     setText: function (s) { ta.value = String(s == null ? '' : s); showEdit(true); saveWhiteboard(); }
+  };
+  window.DIVCHART_NS.Note = {
+    prefix: notePrefixText,
+    findByTime: findNoteByTime,
+    parse: parseNoteLine,
+    /* ★ 名称晚到时要重登记（2026-12-08）：美股/部分 A 股的中文名是
+       取数完成后异步反查出来的，页面加载时 __VIEWER_CUR__.name 还是代码。
+       chart_view 拿到真名后调这里，前缀才会写成"美股-英伟达-日"。 */
+    register: registerCurNote
   };
 })();
 
@@ -11952,6 +12312,55 @@ footer{margin-top:14px;padding-top:10px}
         try { window.__VIEWER_APPLY_MACFG__(); } catch (e) { }
       }
 
+      /* ★★ 白板笔记前缀的跳转落地（2026-12-08）。
+         白板里点「币安-BTCUSDT-日 2026-11-25」这类前缀时，若目标不是
+         当前品种/周期，会整页跳到 ?code=…&tf=…&at=<时间>；这里负责
+         打开后定位到那根 K 线。
+         ★ 为什么放在【最后】：上面 APPLY_LAYOUT 会用存档里的一屏根数
+           与位置重建视图，先跳会被它覆盖掉，用户看到的仍是旧位置。
+         ★ 太早（早于已加载的起点）时循环补历史 —— 与「前往到」共用
+           __VIEWER_FETCH_OLDER__，30 次是防死循环的硬闸。 */
+      (function jumpToNoteAt() {
+        var at = String(qs.get('at') || '').trim();
+        if (!at) { return; }
+        var C = window.DIVCHART;
+        if (!C || typeof C.gotoDate !== 'function') { return; }
+        var tries = 0;
+        function attempt() {
+          var r = C.gotoDate(at);
+          if (r && r.ok) { setStatus(''); return; }
+          if (r && r.reason === 'before') {
+            var canFetch = (typeof window.__VIEWER_FETCH_OLDER__ === 'function')
+              && (typeof window.__VIEWER_HAS_OLDER__ !== 'function'
+                  || window.__VIEWER_HAS_OLDER__());
+            if (!canFetch || tries >= 30) {
+              setStatus('笔记指向的 K 线早于最早数据（' + (r.first || '') + '），无法跳转', true);
+              return;
+            }
+            tries++;
+            var p;
+            try { p = window.__VIEWER_FETCH_OLDER__(); }
+            catch (e) {
+              setStatus('补齐更早数据失败，无法跳转到该 K 线', true);
+              return;
+            }
+            p.then(function (res) {
+              if (res && res.added > 0) { attempt(); return; }
+              setStatus('笔记指向的 K 线早于可取得的最早数据，无法跳转', true);
+            }, function () {
+              setStatus('补齐更早数据失败，无法跳转到该 K 线', true);
+            });
+            return;
+          }
+          if (r && r.reason === 'after') {
+            setStatus('笔记时间晚于最新数据（' + (r.last || '') + '），无法跳转', true);
+            return;
+          }
+          setStatus('笔记时间无法识别，已取消跳转', true);
+        }
+        attempt();
+      })();
+
       document.title = CODE + ' ' + TF + ' — 看图器';
     }).catch(function (e) {
       setStatus('取数失败：' + (e && e.message ? e.message : e), true);
@@ -13322,8 +13731,8 @@ footer{margin-top:14px;padding-top:10px}
      随画线一起上云；下载按 at 取较新的一份（见 doCloudPull）。 */
   var FIB_TPL_KEY = 'divchart:fibTpl';
 
-  /* ★★ 白板键（2026-12-07 改为按品种，不再带周期）：
-      'divchart:' + <品种键> + '__wb'，例如 divchart:v_600519__wb。
+  /* ★★ 白板键（2026-12-08 改为【全局唯一】，不再按品种）：
+      固定键 divchart:whiteboard__wb。
       它跟画线共用 divchart: 前缀，于是 collectDrawings() 自动把它
       一起收进云端 drawings.json —— 这就是"跟画线写在一起"。
 
@@ -13332,7 +13741,9 @@ footer{margin-top:14px;padding-top:10px}
        那条分支会 continue 掉整个键 —— 看起来像"同步了但没下载回来"）。
      ★ 合并规则与画线不同，见下面的 WB_SUFFIX 分支：
        文本没有"端点"可判重，按【谁非空用谁；都非空取较长的那份】处理 ——
-       取较长者是为了不丢内容（另一台机器补充过就更长）。 */
+       取较长者是为了不丢内容（另一台机器补充过就更长）。
+     ★ 旧键（按品种 / 更早按周期）同样是 __wb 后缀，仍按白板规则同步；
+       首次打开时引擎会把它们的内容合并进全局键，无需在这里特判。 */
   var WB_SUFFIX = '__wb';
 
   function isWbKey(k) { return String(k).slice(-WB_SUFFIX.length) === WB_SUFFIX; }
@@ -13353,6 +13764,12 @@ footer{margin-top:14px;padding-top:10px}
      ★ 键名与下方 MACFG_KEY 必须一致；两处分开写是因为
        这里在 IIFE 前部，而 MACFG_KEY 在中部才声明（var 提升拿不到值）。 */
   TEMPLATE_KEYS['divchart:maCfg'] = 1;
+  /* ★ 白板相关的两个辅助键（2026-12-08）。都不以 __wb 结尾 ——
+     若混进云同步的画线分支会被当 JSON 解析，纯属噪音。
+     ① noteMap   ：笔记前缀里的名称 -> 代码反查（跨品种跳转要用）
+     ② wbMigrated：旧白板键已合并进全局键的标记（只做一次） */
+  TEMPLATE_KEYS['divchart:noteMap'] = 1;
+  TEMPLATE_KEYS['divchart:wbMigrated'] = 1;
 
   function readJson(key, def) {
     try {
@@ -14581,6 +14998,17 @@ footer{margin-top:14px;padding-top:10px}
       lookupName(code, function (nm) {
         if (!nm) { return; }
         setBtnLabel(nm, code);
+        /* ★ 2026-12-08：白板笔记前缀也要用这个名字（"美股-英伟达-日"）。
+           boot 写的 __VIEWER_CUR__.name 此刻还是代码，这里补上真名，
+           并让白板段重新登记名称->代码的反查表，否则前缀会写成 "美股-NVDA-日"。
+           ★ 顺序就是用户看到的名字：星标按钮、白板前缀两处一致。 */
+        if (window.__VIEWER_CUR__) { window.__VIEWER_CUR__.name = nm; }
+        try {
+          if (window.DIVCHART_NS && window.DIVCHART_NS.Note
+              && window.DIVCHART_NS.Note.register) {
+            window.DIVCHART_NS.Note.register();
+          }
+        } catch (e) { }
         var fs = loadFavs(), ch = false;
         for (var k = 0; k < fs.length; k++) {
           if (normCode(fs[k].secid) === code && fs[k].name !== nm) {
