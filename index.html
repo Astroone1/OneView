@@ -1429,7 +1429,7 @@ footer{margin-top:14px;padding-top:10px}
 指标：<span id="vk-ind">—</span>　|　
 取数与引导：<code>viewer/</code>　|　
 独立行情看图 · 图表引擎摘录自 <code>model/chart_engine.js</code>　|　
-生成：2026-12-08 18:32
+生成：2026-12-09 01:12
 </div>
 </footer>
 
@@ -11153,7 +11153,14 @@ footer{margin-top:14px;padding-top:10px}
   /* 把升序的 30m 原始数组合成美股 RTH 日线。
      返回 [{t:'YYYY-MM-DD', o,h,l,c,v}]，按日期升序。
      ★ 根数不等于 13（正常）或 7（半日市）的日期直接跳过：
-       宁可不画，也不要用残缺的 30m 合成一根假 OHLC。 */
+       宁可不画，也不要用残缺的 30m 合成一根假 OHLC。
+     ★★ 2026-12-09 例外：当天（ET）盘中还没走满时，允许输出一根
+        【进行中】的日线。否则非 BTC/ETH 的日线要等美股 16:00 收盘
+        才出现 —— 盘中完全看不到当天的波动（用户反馈的问题）。
+        只放行"今天"，历史日期的残缺组仍然跳过：
+        历史数据缺根本来就少见，真缺了也不该拿半根冒充一根。
+     ★ 最后一根 30m 通常是【正在走】的那根（未收盘），它的 h/l/c
+        就是盘中实时值 —— 这根日线的波动正是靠它驱动的。 */
   function synthBinanceUSDay(arr30) {
     var groups = {};
     for (var i = 0; i < arr30.length; i++) {
@@ -11182,12 +11189,16 @@ footer{margin-top:14px;padding-top:10px}
       if (Object.prototype.hasOwnProperty.call(groups, d)) { days.push(d); }
     }
     days.sort();
+    var todayET = etParts(Date.now()).day;
     var out = [];
     for (var j = 0; j < days.length; j++) {
       var gg = groups[days[j]];
       var kk = usDayKind(gg.t);
       var expect = (kk && kk.close === 780) ? 7 : 13;
-      if (gg.n !== expect) { continue; }
+      if (gg.n !== expect) {
+        /* 进行中的当天日线：允许不足根数 */
+        if (!(gg.t === todayET && gg.n > 0)) { continue; }
+      }
       out.push({ t: gg.t, o: gg.o, h: gg.h, l: gg.l, c: gg.c, v: gg.v });
     }
     return out;
@@ -12141,15 +12152,23 @@ footer{margin-top:14px;padding-top:10px}
         if (!usedSource || usedSource.indexOf('镜像') < 0) { return; }
         var cxl = cryptoOf(CODE);
         if (!cxl || (cxl.ex !== 'binance' && cxl.ex !== 'okx')) { return; }
-        /* ★ 2026-12-07：非 BTC/ETH 的日线是 30m 合成的，
-           而实时轮询取的是源站 1d 的最新两根（UTC 日线），
-           直接追加会把 12-07 这类未收盘/非交易日混进来。禁用实时更新。 */
-        if (TF === 'day' && cxl.ex === 'binance'
-            && cxl.symbol !== 'BTCUSDT' && cxl.symbol !== 'ETHUSDT') { return; }
+        /* ★★ 2026-12-09：非 BTC/ETH 的日线也能实时更新了。
+           这类日线是 30m 按美股时段合成的，所以轮询不能取源站 1d
+           （那是 UTC 日线，会把未收盘/非交易日混进来），
+           而是取最新 20 根 30m，用同一套 synthBinanceUSDay 重新合成
+           【当天】那根日线 —— 盘中每 1.5 秒刷新它的 o/h/l/c。
+           详见 pollOnce 里的 usDayLive 分支。 */
+        var usDayLive = (TF === 'day' && cxl.ex === 'binance'
+                         && cxl.symbol !== 'BTCUSDT' && cxl.symbol !== 'ETHUSDT');
         var LIVE_MS = 1500;
         var liveBusy = false;
 
         function latestUrl() {
+          if (usDayLive) {
+            /* 20 根 30m = 10 小时，够覆盖当天 RTH 的 13 根（半日市 7 根）
+               外加前一交易日的尾巴；合成时按 ET 分组，只取最后一天。 */
+            return binanceKlineUrl(cxl.symbol, '30m', 20, '');
+          }
           if (cxl.ex === 'binance') {
             /* ★ 2026-12-04 连续 K 线：pair + contractType，与首屏同口径。
                contractType 在首屏取数时已解析好（TradFi 才有非默认值）。 */
@@ -12169,9 +12188,19 @@ footer{margin-top:14px;padding-top:10px}
           if (!window.DIVCHART || typeof DIVCHART.updateSeries !== 'function') { return; }
           liveBusy = true;
           fetchJson(latestUrl(), 5000).then(function (j) {
-            var rows = (cxl.ex === 'okx') ? ((j && j.data) || []).slice().reverse() : (j || []);
-            if (!rows.length) { return; }
-            var fresh = rows.map(function (k) { return normalizeCryptoBar(k, TF); });
+            var fresh;
+            if (usDayLive) {
+              /* 30m 原始数组 → 合成日线，只取最后一天（今天那根进行中的）。
+                 ★ 休市/盘前时最后一天是上一交易日，与现有最后一根相同，
+                   下面的比对会判"无变化"，不会重绘。 */
+              var days = synthBinanceUSDay((j || []));
+              if (!days.length) { return; }
+              fresh = [days[days.length - 1]];
+            } else {
+              var rows = (cxl.ex === 'okx') ? ((j && j.data) || []).slice().reverse() : (j || []);
+              if (!rows.length) { return; }
+              fresh = rows.map(function (k) { return normalizeCryptoBar(k, TF); });
+            }
 
             var cur = window.__DIV_DATA__;
             if (!cur || olderInFlight) { return; }
