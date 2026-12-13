@@ -1429,7 +1429,7 @@ footer{margin-top:14px;padding-top:10px}
 指标：<span id="vk-ind">—</span>　|　
 取数与引导：<code>viewer/</code>　|　
 独立行情看图 · 图表引擎摘录自 <code>model/chart_engine.js</code>　|　
-生成：2026-12-13 13:59
+生成：2026-12-13 16:09
 </div>
 </footer>
 
@@ -9599,25 +9599,18 @@ footer{margin-top:14px;padding-top:10px}
     okx: {
       enabled: true,
       label: '欧易合约',
-      /* ★★ 2026-12-13 换源：旧域名 www.btmxcqvwnhj.com 的证书于
-           2026-12-13 07:59:59 到期（Aliyun RSA TLS DV G1，
-           CN=www.btmxcqvwnhj.com），浏览器报 ERR_CERT_DATE_INVALID，
-           fetch 一律失败。服务端本身还活着（curl -k 200、数据正常），
-           只是没人续证书，不能继续当主源用。
-         新域名 www.okx.gold 实测（2026-12-13）：
-           · 证书 DigiCert / GeoTrust，2026-12-04 ~ 2027-06-21，链可信
-           · CloudFront 分发（X-Cache: Miss from cloudfront，SIN2 节点）
-           · /api/v5/market/history-candles 与旧镜像【逐字节相同】
-           · CORS 回显 Origin（null / http://127.0.0.1:8765 都通过）
-           · tickers?instType=SWAP 返回 567 个（与旧镜像同一份清单）
-           · 首页是 OKX 官方域名聚合脚本（/v2/support/variants），
-             属于 OKX 自己的备用域名，不是新的第三方镜像。
-           · ★ 该域名网页 UI 默认 en_US / UTC+0 只是前端显示设置；
-             API 的 1D 首根仍是 UTC 16:00（北京 00:00），与旧镜像
-             逐条一致 —— 看图器按浏览器本地时区渲染，不受网页 UI 影响。
-         历史：2026-10-21 由旧站换到 btmxcqvwnhj（当时实测
-           code="0"、单页 300 根、after 翻页正常、CORS 回显 Origin）。 */
-      mirror: 'https://www.okx.gold',
+      /* ★★ 2026-12-13 换源：用户提供的欧易 APP 新镜像站
+           https://www.btnzngutdor.com/zh-hans/trade-swap/btc-usdt-swap?workspaceId=1
+           （网页路径只是前端路由，取数用同域 /api/v5 接口）。
+         实测（2026-12-13）：
+           · 证书 TrustAsia DV TLS RSA CA 2025，2026-12-12 ~ 2027-03-12，链可信
+           · TencentEdgeOne 分发
+           · history-candles 1D/6H 正常；1D 首根 ts=1797091200000
+             （北京 00:00 / UTC 16:00），与旧镜像口径一致
+           · tickers?instType=SWAP 返回 567 个
+           · CORS 回显 Origin（null / http://127.0.0.1:8765 均可）
+           · 网页入口标题为「BTC USDT 永续合约 | okx」，确认是欧易页面 */
+      mirror: 'https://www.btnzngutdor.com',
       path: '/api/v5/market/history-candles',
       /* ★ 单次上限实测 300（给 1500/2000 都只回 300）。
          要更多必须用 after 翻页 —— 见 fetchOkxFutures(). */
