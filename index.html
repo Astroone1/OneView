@@ -767,7 +767,8 @@ footer{margin-top:14px;padding-top:10px}
  background-repeat:no-repeat;
  padding-right:26px}
 .vk-picklist{display:none;position:absolute;left:0;top:calc(100% + 4px);z-index:60;
- min-width:250px;max-height:420px;overflow-y:auto;background:#fff;
+ /* ★ 2026-12-21 右列换成"现价 + 当日涨跌"两列数值，250px 放不下，加宽到 360px */
+ min-width:360px;max-height:420px;overflow-y:auto;background:#fff;
  border:1px solid #d7dfe9;border-radius:9px;box-shadow:0 8px 26px rgba(15,23,42,.16);
  padding:5px 0}
 .vk-picklist.show{display:block}
@@ -802,7 +803,7 @@ footer{margin-top:14px;padding-top:10px}
 .vk-pl-gbody.off{display:none}
 /* 自选为空时的提示（不再塞内置演示品种，空就是空） */
 .vk-pl-empty{padding:10px 14px;font-size:var(--fs-table);color:#94a3b8;
- line-height:1.8;max-width:250px;white-space:normal}
+ line-height:1.8;max-width:340px;white-space:normal}
 .vk-pl-item{display:flex;align-items:center;gap:6px;padding:5px 8px 5px 12px;
  cursor:pointer;font-size:var(--fs-body);color:var(--ink-title);white-space:nowrap}
 .vk-pl-item:hover{background:#eff6ff}
@@ -817,8 +818,19 @@ footer{margin-top:14px;padding-top:10px}
 .vk-pl-item.drop-before{box-shadow:inset 0 2px 0 0 #3b82f6}
 .vk-pl-item.drop-after{box-shadow:inset 0 -2px 0 0 #3b82f6}
 .vk-pl-name{flex:1;overflow:hidden;text-overflow:ellipsis}
-.vk-pl-code{color:#94a3b8;font-size:var(--fs-table);
- font-variant-numeric:tabular-nums}
+/* ---------- 自选行报价列（★ 2026-12-21，替换右侧重复的代码） ----------
+   右列从"代码"换成"现价 + 当日涨跌"：币安/欧易行由 boot 的报价通道
+   （__VIEWER_FETCH_QUOTES__，5 秒一轮）实时填；AQM 行暂为 —（通道未接）。
+   代码挪进行 title，悬停可见；顶栏按钮本来就带"名称（代码）"。
+   ★ tabular-nums + 右对齐 + 最小列宽：数值跳动时列宽不抖、上下行对齐。 */
+.vk-pl-price{min-width:84px;text-align:right;color:#475569;
+ font-size:var(--fs-table);font-variant-numeric:tabular-nums}
+/* 涨跌列：纯墨色，不做红绿（2026-12-21 用户要求）——与图例同一条理由：
+   涨跌是读数不是信号，正负号已经表达方向。'--'（时间外不适用）保留浅灰，
+   读作"空位"而不是 0 值。 */
+.vk-pl-pct{min-width:56px;text-align:right;color:var(--ink-title);
+ font-size:var(--fs-table);font-variant-numeric:tabular-nums}
+.vk-pl-pct.na{color:#94a3b8}
 /* 行尾星标：无背景无边框，只有一颗星；点击即切换收藏，不触发行选中 */
 .vk-pl-star{border:0;background:none;box-shadow:none;outline:none;cursor:pointer;
  font-size:15px;line-height:1;color:#cbd5e1;padding:0 4px;
@@ -1429,7 +1441,7 @@ footer{margin-top:14px;padding-top:10px}
 指标：<span id="vk-ind">—</span>　|　
 取数与引导：<code>viewer/</code>　|　
 独立行情看图 · 图表引擎摘录自 <code>model/chart_engine.js</code>　|　
-生成：2026-12-13 16:09
+生成：2026-12-21 10:25
 </div>
 </footer>
 
@@ -9895,6 +9907,317 @@ footer{margin-top:14px;padding-top:10px}
     });
   }
 
+  /* ==================================================================
+     自选报价：按需逐个取（2026-12-21 用户要求实装，路线 B）
+     ==================================================================
+     ★ 分工：chart_view（UI 层）决定"什么时候取"（下拉展开时 5 秒一轮、
+       只取展开分组里可见的品种）与"怎么显示"；本模块只回答
+       "这个代码的现价与当日涨跌是多少"，不认识下拉面板。
+
+     ★ 涨跌口径（2026-12-21 用户拍板）：
+         币安 BTC/ETH   7×24：涨跌 = 现价 / 今日 UTC0 日线开盘
+                        （=币安站内口径；2026-12-21 用截图三品种逐分厘验证过）
+         币安其余品种   美股 RTH 口径：盘中涨跌 = 现价 / 上一 RTH 交易日收盘
+                        （用户改口：不用今开，用昨收）；时间外（周末/节假日/
+                        盘前盘后）现价照给、涨跌置空，UI 显示 --
+         欧易           7×24：涨跌 = 现价 / sodUtc8（北京 0 点开，
+                        实测与欧易自家 1D K 线开盘价完全相等）
+
+     ★ 成本（实测）：现价 ticker/price 60B / market/ticker 334B，权重 1；
+       基准价每品种每天只取一次并缓存（1d limit=1 约 147B，30m limit=1 同级）。
+
+     ★ 失败隔离：单品种失败只影响该行（UI 保留旧值），不拖垮整批。 */
+  var QUOTE_TIMEOUT = 8000;
+  var binOpenCache = {};        /* 币安 BTC/ETH：sym -> { dayTs, open } */
+  var binPrevCloseCache = {};   /* 币安非 BTC/ETH：sym -> { etDay, close } */
+
+  /* ET 墙钟（'YYYY-MM-DD' + 当日分钟数）-> epoch 毫秒。
+     先把墙钟当 UTC 解释，再用 etParts 读回真实墙钟并修正差值；
+     夏令时两侧各差 1 小时，两轮内收敛。 */
+  function etToMs(dayStr, minutes) {
+    var hh = Math.floor(minutes / 60), mm = minutes % 60;
+    function p2(n) { return (n < 10 ? '0' : '') + n; }
+    var guess = Date.parse(dayStr + 'T' + p2(hh) + ':' + p2(mm) + ':00Z');
+    for (var i = 0; i < 3; i++) {
+      var p = etParts(guess);
+      var dayDiff = Math.round((Date.parse(p.day + 'T00:00:00Z')
+        - Date.parse(dayStr + 'T00:00:00Z')) / 86400000);
+      var diff = (p.min + dayDiff * 1440) - minutes;
+      if (!diff) { break; }
+      guess -= diff * 60000;
+    }
+    return guess;
+  }
+
+  /* 现在是否处于美股 RTH 盘中（ET 工作日 09:30~16:00，半日市 13:00）。
+     570=09:30，与 synthBinanceUSDay 的会话过滤口径一致。 */
+  function inUsRthNow() {
+    var p = etParts(Date.now());
+    var kind = usDayKind(p.day);
+    return !!(kind && p.min >= 570 && p.min < kind.close);
+  }
+
+  /* 上一美股交易日（跳过周末与节假日；用 UTC 正午做日期减法，跨夏令时安全） */
+  function prevUsTradingDay(dayStr) {
+    var d = Date.parse(dayStr + 'T12:00:00Z');
+    for (var i = 0; i < 15; i++) {
+      d -= 86400000;
+      var s = new Date(d).toISOString().slice(0, 10);
+      if (usDayKind(s)) { return s; }
+    }
+    return null;
+  }
+
+  /* 币安 BTC/ETH：今日 UTC0 日线开盘价（每天一份缓存） */
+  function binanceUtcOpen(sym) {
+    var dayTs = Math.floor(Date.now() / 86400000) * 86400000;
+    var c = binOpenCache[sym];
+    if (c && c.dayTs === dayTs) { return Promise.resolve(c.open); }
+    return fetchBinanceKlineJson(sym, '1d', 1, '').then(function (arr) {
+      if (!arr || !arr.length) { throw new Error('币安无日线'); }
+      var open = parseFloat(arr[arr.length - 1][1]);
+      if (!isFinite(open) || open <= 0) { throw new Error('日线开盘价无效'); }
+      binOpenCache[sym] = { dayTs: dayTs, open: open };
+      return open;
+    });
+  }
+
+  /* 币安非 BTC/ETH：上一 RTH 交易日的收盘价（每个 ET 交易日一份缓存）。
+     取会话最后一根 30m（正常日 15:30 起、半日市 12:30 起）的 close。
+     永续 7×24 都有 30m，这根恒存在；用 etParts 校验日期防错位。 */
+  function binancePrevRthClose(sym, todayET) {
+    var c = binPrevCloseCache[sym];
+    if (c && c.etDay === todayET) { return Promise.resolve(c.close); }
+    var prev = prevUsTradingDay(todayET);
+    if (!prev) { return Promise.reject(new Error('找不到上一美股交易日')); }
+    var kind = usDayKind(prev);
+    var startMs = etToMs(prev, (kind && kind.close === 780) ? 750 : 930);
+    return fetchBinanceKlineJson(sym, '30m', 1, '&startTime=' + startMs)
+      .then(function (arr) {
+        if (!arr || !arr.length) { throw new Error('上一交易日无 30m'); }
+        var bar = arr[arr.length - 1];
+        if (etParts(+bar[0]).day !== prev) { throw new Error('上一交易日校验失败'); }
+        var close = parseFloat(bar[4]);
+        if (!isFinite(close) || close <= 0) { throw new Error('上一交易日收盘价无效'); }
+        binPrevCloseCache[sym] = { etDay: todayET, close: close };
+        return close;
+      });
+  }
+
+  /* 单品种报价：Promise<{price, pct, gated, ref}>；失败 reject 由批量入口兜住 */
+  function fetchCryptoQuote(info) {
+    if (info.ex === 'okx') {
+      var co = CRYPTO_SRC.okx;
+      return fetchJson(co.mirror + '/api/v5/market/ticker?instId='
+        + encodeURIComponent(info.symbol), QUOTE_TIMEOUT).then(function (j) {
+          var t = (j && j.data && j.data[0]) || null;
+          if (!t) { throw new Error('欧易无报价'); }
+          var price = parseFloat(t.last);
+          var base = parseFloat(t.sodUtc8);
+          return {
+            price: isFinite(price) ? price : null,
+            pct: (isFinite(price) && isFinite(base) && base > 0)
+              ? (price / base - 1) * 100 : null,
+            gated: false,
+            ref: '今日开盘（北京 0 点）'
+          };
+        });
+    }
+    /* 币安 */
+    var cfgB = CRYPTO_SRC.binance;
+    var isMajor = (info.symbol === 'BTCUSDT' || info.symbol === 'ETHUSDT');
+    var priceP = fetchJson(cfgB.mirror + '/fapi/v1/ticker/price?symbol='
+      + encodeURIComponent(info.symbol), QUOTE_TIMEOUT).then(function (j) {
+        var v = parseFloat(j && j.price);
+        if (!isFinite(v) || v <= 0) { throw new Error('币安无现价'); }
+        return v;
+      });
+    var gated = false, ref = '';
+    var baseP;
+    if (isMajor) {
+      ref = '今日开盘（UTC0）';
+      baseP = binanceUtcOpen(info.symbol);
+    } else if (!inUsRthNow()) {
+      gated = true;                          /* 时间外：现价照给，涨跌置空 */
+      ref = '';
+      baseP = Promise.resolve(null);
+    } else {
+      ref = '上一交易日收盘';
+      baseP = binancePrevRthClose(info.symbol, etParts(Date.now()).day);
+    }
+    return Promise.all([priceP, baseP.catch(function () { return null; })])
+      .then(function (r) {
+        var price = r[0], base = r[1];
+        return {
+          price: price,
+          pct: (base && isFinite(base) && base > 0)
+            ? (price / base - 1) * 100 : null,
+          gated: gated,
+          ref: ref
+        };
+      });
+  }
+
+  /* 批量入口（挂到 window，供 chart_view 的下拉轮询调用）：
+     items = [{secid, group}]，非加密品种直接跳过（UI 显示 —）。
+     返回 Promise<{secid: {price,pct,gated,ref} | {err}}>，永不 reject。 */
+  function fetchQuotes(items) {
+    var out = {};
+    var jobs = [];
+    (items || []).forEach(function (it) {
+      var secid = String((it && it.secid) || '');
+      var info = cryptoOf(secid);
+      if (!info) { return; }
+      jobs.push(fetchCryptoQuote(info).then(function (q) {
+        out[secid] = q;
+      }, function (e) {
+        out[secid] = { err: String((e && e.message) || e) };
+      }));
+    });
+    return Promise.all(jobs).then(function () { return out; });
+  }
+  window.__VIEWER_FETCH_QUOTES__ = fetchQuotes;
+
+  /* ==================================================================
+     AQM 收盘报价（2026-12-21）：A股 / 期货 / 美股 —— 不轮询
+     ==================================================================
+     ★ 用户定位：AQM 不轮询 —— 这三个市场在我们的体系里本来就是收盘后
+       数据，面板打开时取【一次】即可，显示"收盘价 + 当日涨跌"。
+       与加密的逐个轮询（路线 B）不同，这里是【一条批量请求】：
+       东财 push2 ulist（实测 2026-12-21：一次请求 8 个混合品种全中、
+       CORS 回显 Origin null 可直连、f2=最新价/收盘价、f3=涨跌幅现成
+       ——期货基准为昨结算价；fltt=2 必须带，否则返回原始整数）。
+       体量约 130B/品种，50 个约 7KB。
+
+     ★ 自选代码 -> 东财 secid 的还原（自选存的是归一化形式）：
+         期货   RB0/M0/SR0（新浪主连形式）-> 用内置表
+                （__VIEWER_WATCHLIST__ 的 '113.rbm' 等）反查回东财 secid
+         A股    纯数字：先按名称对内置表（'000001'+名称"上证指数"必须回到
+                1.000001；同名兜底后再按代码对表），最后按首位数字猜市场
+                （6/9 -> 沪 1.，其余 -> 深 0.，与 market_data.em_secid 同规则）
+         美股   自选只有裸代码（AAPL），东财要市场号：105/106/107 三个候选
+                一起发，响应里只会出现真实存在的那个，按 f13.f12 回填
+     ★ 停牌/无数据：f2 或 f3 为 '-'（非数值）时跳过该品种，行保持 —。 */
+  var AQM_TIMEOUT = 10000;
+
+  function aqmWatchTable() {
+    return window.__VIEWER_WATCHLIST__ || [];
+  }
+
+  /* RB0 / M0 / SR0 -> '113.rbm' / '114.mm' / '115.SRm'（内置表反查）。
+     表内后缀 = 品种代码 + 'm'，去掉末尾 'm' 与自选代码比对（大小写不敏感）。 */
+  function aqmFutSecid(secid) {
+    if (/^\d{3}\.[A-Za-z]+m$/.test(secid)) { return secid; }  /* 已是东财形式 */
+    if (!/^[A-Za-z]{1,3}0$/.test(secid)) { return ''; }
+    var base = secid.slice(0, -1).toLowerCase();              /* RB0 -> rb */
+    var tbl = aqmWatchTable();
+    for (var i = 0; i < tbl.length; i++) {
+      var s = String(tbl[i][0] || '');
+      var m = s.match(/^(\d{3})\.([A-Za-z]+)$/);
+      if (m && m[2].charAt(m[2].length - 1) === 'm'
+          && m[2].slice(0, -1).toLowerCase() === base) {
+        return s;
+      }
+    }
+    return '';
+  }
+
+  /* '600519' / '000001' -> '1.600519' / '0.000001'。
+     ★ '000001' 一码两义（平安银行/上证指数），自选归一化后只剩一个：
+       有名称就按名称对内置表定市场，没名称才退到按代码/首位数字猜。 */
+  function aqmStockSecid(secid, name) {
+    if (/^[01]\.\d{6}$/.test(secid)) { return secid; }        /* 已是东财形式 */
+    if (!/^\d{6}$/.test(secid)) { return ''; }
+    var nm = String(name || '');
+    var tbl = aqmWatchTable();
+    var i, ts, m;
+    /* ① 名称精确匹配（指数必须走这条：sh000001 -> 1.000001）。
+       ★ 表内裸代码条目（'600519'）没有前缀，同样要按首位数字猜市场 ——
+         实测漏掉这步会把沪市茅台拼成 0.600519（深市无此码，被东财略去）。 */
+    for (i = 0; i < tbl.length; i++) {
+      ts = String(tbl[i][0] || '');
+      m = ts.match(/^(sh|sz|bj)?(\d{6})$/);
+      if (m && nm && String(tbl[i][1] || '') === nm) {
+        return (m[1] === 'sh' ? '1.'
+          : (m[1] === 'sz' || m[1] === 'bj') ? '0.'
+          : (/^[69]/.test(m[2]) ? '1.' : '0.')) + m[2];
+      }
+    }
+    /* ② 代码对表（名称缺失时的兜底，取表内第一条命中） */
+    for (i = 0; i < tbl.length; i++) {
+      ts = String(tbl[i][0] || '');
+      m = ts.match(/^(sh|sz|bj)?(\d{6})$/);
+      if (m && m[2] === secid) {
+        return (m[1] === 'sh' ? '1.'
+          : (m[1] === 'sz' || m[1] === 'bj') ? '0.'
+          : (/^[69]/.test(m[2]) ? '1.' : '0.')) + m[2];
+      }
+    }
+    /* ③ 表里没有：按首位数字猜市场 */
+    return (/^[69]/.test(secid) ? '1.' : '0.') + secid;
+  }
+
+  /* 'AAPL' -> ['105.AAPL','106.AAPL','107.AAPL']（三市场候选一起发） */
+  function aqmUsSecids(secid) {
+    if (/^\d{3}\./.test(secid)) { return [secid]; }
+    if (!/^[A-Za-z][A-Za-z.\-]{0,9}$/.test(secid)) { return []; }
+    return ['105.' + secid, '106.' + secid, '107.' + secid];
+  }
+
+  /* items = [{secid, name, group}] -> Promise<{secid: {price,pct,ref}|{err}}>
+     一条批量请求；美股的无效市场候选会被东财直接略去，按 f13.f12 回填。 */
+  function fetchAqmQuotes(items) {
+    var candMap = {};        /* 东财 secid 候选 -> 自选 secid */
+    var secids = [];
+    (items || []).forEach(function (it) {
+      var secid = String((it && it.secid) || '');
+      var name = String((it && it.name) || '');
+      var g = String((it && it.group) || '');
+      var cands = [];
+      if (g === '期货') {
+        var s = aqmFutSecid(secid);
+        if (s) { cands = [s]; }
+      } else if (g === 'A股') {
+        var k = aqmStockSecid(secid, name);
+        if (k) { cands = [k]; }
+      } else if (g === '美股') {
+        cands = aqmUsSecids(secid);
+      }
+      for (var i = 0; i < cands.length; i++) {
+        if (candMap[cands[i]]) { continue; }      /* 同候选只发一次 */
+        candMap[cands[i]] = secid;
+        secids.push(cands[i]);
+      }
+    });
+    if (!secids.length) { return Promise.resolve({}); }
+    var url = 'https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2'
+      + '&secids=' + secids.join(',')
+      + '&fields=f2,f3,f12,f13,f14';
+    return fetchJson(url, AQM_TIMEOUT).then(function (j) {
+      var out = {};
+      var diff = (j && j.data && j.data.diff) || [];
+      var arr = Array.isArray(diff)
+        ? diff
+        : Object.keys(diff).map(function (k) { return diff[k]; });
+      for (var i = 0; i < arr.length; i++) {
+        var d = arr[i] || {};
+        var fav = candMap[String(d.f13) + '.' + String(d.f12)];
+        if (!fav || out[fav]) { continue; }
+        var price = parseFloat(d.f2);
+        var pct = parseFloat(d.f3);
+        if (!isFinite(price) || !isFinite(pct)) { continue; }   /* 停牌：'-' */
+        out[fav] = {
+          price: price,
+          pct: pct,
+          gated: false,
+          ref: '昨收/昨结（东财收盘口径）'
+        };
+      }
+      return out;
+    });
+  }
+  window.__VIEWER_FETCH_AQM_QUOTES__ = fetchAqmQuotes;
+
   var $status = document.getElementById('vk-status');
 
   /* 状态条：★ 2026-11-23 改为 fixed 浮层（不再顶开下方内容）。
@@ -12732,10 +13055,12 @@ footer{margin-top:14px;padding-top:10px}
                所以这里的 draggable 不做按组限制，限制在事件里做 ——
                只有事件里才知道"对面是哪一组"。 */
         html += '<div class="vk-pl-item' + selc + '" data-code="' +
-                it.secid + '" data-group="' + g + '" draggable="true">' +
+                it.secid + '" data-group="' + g + '" draggable="true"' +
+                ' title="代码 ' + it.secid + '">' +
                 '<span class="vk-pl-grip" title="按住拖动，可在同来源内调顺序">⠿</span>' +
                 '<span class="vk-pl-name">' + it.name + '</span>' +
-                '<span class="vk-pl-code">' + it.secid + '</span>' +
+                '<span class="vk-pl-price" data-q="price">—</span>' +
+                '<span class="vk-pl-pct" data-q="pct">—</span>' +
                 '<button class="vk-pl-star on" data-star="' + it.secid +
                 '" title="从自选中移除">★</button>' +
                 '</div>';
@@ -12743,6 +13068,9 @@ footer{margin-top:14px;padding-top:10px}
       html += '</div>';
     });
     listEl.innerHTML = html;
+    /* ★ 报价回填（2026-12-21）：重建（拖拽/折叠/补名）后用上一轮的值
+       立即填上，不等下一次轮询 —— 行内容不闪空。 */
+    applyQuotes(lastQuotes);
 
     /* ★ 名称缺失的条目：异步反查中文名并回填。
        为什么不在渲染前等：反查要走网络，等它会把下拉撑开得很慢。
@@ -13009,11 +13337,141 @@ footer{margin-top:14px;padding-top:10px}
     });
   }
 
+  /* ---------- 自选报价轮询（★ 2026-12-21，路线 B） ----------
+     ★ 数据在 viewer_boot.js（window.__VIEWER_FETCH_QUOTES__），本层只管
+       "何时取、怎么显示"：面板展开时 5 秒一轮，收起即停；只取
+       【展开分组里可见】的币安/欧易品种（用户指定路线 B）。
+     ★ 更新走【原地改单元格】，不整体重建 —— 重建会丢滚动位置、
+       打断拖拽（与组头折叠同一条经验）。 */
+  var quoteTimer = null;
+  var quoteBusy = false;
+  var lastQuotes = {};
+
+  function visibleCryptoItems() {
+    var collapsed = loadPickCollapsed();
+    var out = [];
+    var favs = loadFavs();
+    for (var i = 0; i < favs.length; i++) {
+      var g = favs[i].group || groupOf(favs[i].secid);
+      if (g !== '币安' && g !== '欧易') { continue; }   /* AQM 走下面的批量通道 */
+      if (collapsed[g]) { continue; }                  /* 折叠组不可见，不取 */
+      out.push({ secid: favs[i].secid, group: g });
+    }
+    return out;
+  }
+
+  function fmtQPrice(v) {
+    var a = Math.abs(v);
+    if (a >= 1000) {
+      return v.toLocaleString('en-US',
+        { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    if (a >= 1) { return String(v); }
+    /* 小价币：6 位有效数字，去掉尾零（0.0014890 -> 0.001489） */
+    return String(parseFloat(v.toPrecision(6)));
+  }
+
+  function applyQuotes(res) {
+    if (!listEl || !res) { return; }
+    for (var sid in res) {
+      if (!Object.prototype.hasOwnProperty.call(res, sid)) { continue; }
+      var q = res[sid];
+      if (!q || q.err) { continue; }                /* 失败：保留旧值，不闪空 */
+      lastQuotes[sid] = q;
+      var row = null;
+      try {
+        row = listEl.querySelector('.vk-pl-item[data-code="' + sid + '"]');
+      } catch (e) { row = null; }
+      if (!row) { continue; }
+      var pe = row.querySelector('[data-q="price"]');
+      if (pe && q.price != null && isFinite(q.price)) {
+        pe.textContent = fmtQPrice(q.price);
+      }
+      var ce = row.querySelector('[data-q="pct"]');
+      if (!ce) { continue; }
+      if (q.gated) {
+        ce.textContent = '--';
+        ce.className = 'vk-pl-pct na';
+        ce.title = '非盘中时段，当日涨跌不适用（现价仍实时）';
+      } else if (q.pct != null && isFinite(q.pct)) {
+        /* 纯墨色，不做红绿（2026-12-21 用户要求）：与图例同一条理由，
+           涨跌是读数不是信号，正负号已经表达方向。 */
+        ce.textContent = (q.pct >= 0 ? '+' : '') + q.pct.toFixed(2) + '%';
+        ce.className = 'vk-pl-pct';
+        ce.title = '当日涨跌基准：' + (q.ref || '昨收');
+      }
+      /* pct 为空且非 gated：基准价偶发失败，保留旧值，下一轮补上 */
+    }
+  }
+
+  function refreshQuotes() {
+    if (quoteBusy) { return; }
+    if (typeof window.__VIEWER_FETCH_QUOTES__ !== 'function') { return; }
+    var items = visibleCryptoItems();
+    if (!items.length) { return; }
+    quoteBusy = true;
+    try {
+      window.__VIEWER_FETCH_QUOTES__(items).then(function (res) {
+        quoteBusy = false;
+        applyQuotes(res);
+      }, function () { quoteBusy = false; });
+    } catch (e) { quoteBusy = false; }
+  }
+
+  function startQuotePoll() {
+    if (quoteTimer) { return; }
+    refreshQuotes();
+    quoteTimer = setInterval(function () {
+      if (document.hidden) { return; }             /* 后台标签页不取 */
+      refreshQuotes();
+    }, 5000);
+  }
+  function stopQuotePoll() {
+    if (quoteTimer) { clearInterval(quoteTimer); quoteTimer = null; }
+  }
+
+  /* ---------- AQM 收盘报价（★ 2026-12-21，不轮询） ----------
+     ★ 用户定位：A股/期货/美股在我们的体系里本来就是收盘后数据，
+       不需要轮询 —— 面板展开时取【一次】（东财 ulist 一条批量请求，
+       覆盖全部 AQM 自选），之后保持快照不变。
+     ★ 不按折叠组过滤：一条批量请求的成本与品种数几乎无关，
+       过滤只会带来"中途展开某组要再等一次请求"的空窗。 */
+  var aqmBusy = false;
+
+  function visibleAqmItems() {
+    var out = [];
+    var favs = loadFavs();
+    for (var i = 0; i < favs.length; i++) {
+      var g = favs[i].group || groupOf(favs[i].secid);
+      if (g !== '期货' && g !== 'A股' && g !== '美股') { continue; }
+      out.push({ secid: favs[i].secid, name: favs[i].name, group: g });
+    }
+    return out;
+  }
+
+  function refreshAqmQuotes() {
+    if (aqmBusy) { return; }
+    if (typeof window.__VIEWER_FETCH_AQM_QUOTES__ !== 'function') { return; }
+    var items = visibleAqmItems();
+    if (!items.length) { return; }
+    aqmBusy = true;
+    try {
+      window.__VIEWER_FETCH_AQM_QUOTES__(items).then(function (res) {
+        aqmBusy = false;
+        applyQuotes(res);
+      }, function () { aqmBusy = false; });
+    } catch (e) { aqmBusy = false; }
+  }
+
   /* ---------- 自定义下拉的开关与交互 ---------- */
   function openList(open) {
     if (!listEl) { return; }
     var show = (open === undefined) ? !listEl.classList.contains('show') : open;
     listEl.classList.toggle('show', show);
+    /* 报价轮询只在面板展开期间跑：收起即停，不空转（2026-12-21） */
+    if (show) { startQuotePoll(); } else { stopQuotePoll(); }
+    /* AQM 收盘价不轮询：每次展开取一次快照（2026-12-21） */
+    if (show) { refreshAqmQuotes(); }
   }
   if (btnEl) {
     btnEl.addEventListener('click', function (e) {
