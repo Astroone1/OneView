@@ -10556,6 +10556,85 @@ footer{margin-top:14px;padding-top:10px}
     return base + Math.round(dayStartOffsetHours(marketHint) * 3600000);
   }
 
+  /* ==================================================================
+     ★ 币安非 BTC/ETH 美股合成日线：次级图层专用时间窗（2026-12-31）
+     ==================================================================
+     ★ 只影响【次级图层（5m）】，主图日线的 OHLC 与日期标签完全不动。
+     ★ 背景：非 BTC/ETH 的主图日线是美东 09:30–16:00（ET）合成的，
+        若按 BTC/ETH 的币安 UTC 日界（北京 08:00 → 次日 08:00）去切 5m，
+        小框大部分是美国盘前/夜间，主图的日内高低点反而落在框外。
+     ★ 换日分界对齐【美股收盘那一刻 = 美东 16:00】：
+        日期为 D 的日线，次级窗口取 [美东前一日 16:00, 美东 D 16:00)：
+          · 盘前 + 盘中（09:30–16:00）+ 盘后 全部包在这一根里；
+          · 小框最后一段正好是盘中（78 根正常日 5m），末根收盘价与主图日线收盘一致。
+        换算成北京时间（随冬夏令时自动变化，不写死）：
+          · 冬令时（EST, UTC-5）：当天 05:00 → 次日 05:00
+          · 夏令时（EDT, UTC-4）：当天 04:00 → 次日 04:00
+     ★ BTC/ETH（7×24，非美股时段合成）与日内周期一律不进入此分支。 */
+  function usSynthDayPair() {
+    var s = String(CODE || '').replace(/^binance[:：]/i, '').toUpperCase();
+    return !!s && s !== 'BTCUSDT' && s !== 'ETHUSDT';
+  }
+
+  function isUsSynthDayWindow(marketHint) {
+    return marketHint === 'binance'
+      && String(TF) === 'day'
+      && usSynthDayPair();
+  }
+
+  /* 'YYYY-MM-DD' 偏移 delta 天 -> 'YYYY-MM-DD'（按 UTC 日期运算，不受本地时区影响） */
+  function shiftDayStr(dayStr, delta) {
+    var y = +dayStr.slice(0, 4), m = +dayStr.slice(5, 7), d = +dayStr.slice(8, 10);
+    var t = new Date(Date.UTC(y, m - 1, d + delta));
+    var mm = t.getUTCMonth() + 1, dd = t.getUTCDate();
+    return t.getUTCFullYear() + '-' + (mm < 10 ? '0' : '') + mm + '-'
+           + (dd < 10 ? '0' : '') + dd;
+  }
+
+  /* 美东某个自然日 dayStr 的 hour:minute 对应的绝对毫秒时间戳（自动处理 EST/EDT） */
+  function usEtLocalToMs(dayStr, hour, minute) {
+    var y = +dayStr.slice(0, 4), mo = +dayStr.slice(5, 7), d = +dayStr.slice(8, 10);
+    var targetMin = hour * 60 + minute;
+    var dayUtc = Date.UTC(y, mo - 1, d);
+    var guess = Date.UTC(y, mo - 1, d, hour, minute);
+    /* 迭代修正：用 etParts（America/New_York）反查 guess 落在美东几点，再补差值 */
+    for (var k = 0; k < 3; k++) {
+      var p = etParts(guess);
+      var pDayUtc = Date.UTC(+p.day.slice(0, 4), +p.day.slice(5, 7) - 1, +p.day.slice(8, 10));
+      var curMin = Math.round((pDayUtc - dayUtc) / 86400000) * 1440 + p.min;
+      guess += (targetMin - curMin) * 60000;
+    }
+    return guess;
+  }
+
+  /* 上一个美股交易日（跳过周末与全天休市日）：周一回退到周五，
+     这样周五 16:00 ET → 周一 16:00 ET 之间的周末盘外行情也全部收进周一。 */
+  function prevUsTradingDay(dayStr) {
+    var d = shiftDayStr(dayStr, -1);
+    for (var k = 0; k < 10; k++) {
+      if (typeof usDayKind !== 'function' || usDayKind(d)) { return d; }
+      d = shiftDayStr(d, -1);
+    }
+    return d;
+  }
+
+  /* 次级图层第 b 根的时间窗 [t0, t1)：统一供分组、覆盖判断与按需补取使用 */
+  function subWindowOf(mainBars, b, marketHint) {
+    if (isUsSynthDayWindow(marketHint)) {
+      var day = String(mainBars[b].t || '').slice(0, 10);
+      var prev = prevUsTradingDay(day);
+      return {
+        t0: usEtLocalToMs(prev, 16, 0),   /* 美东上一交易日 16:00（美股收盘） */
+        t1: usEtLocalToMs(day, 16, 0)     /* 美东本日 16:00（美股收盘） */
+      };
+    }
+    var t0 = mainStartMs(mainBars, b, marketHint);
+    var t1 = (b + 1 < mainBars.length)
+      ? mainStartMs(mainBars, b + 1, marketHint)
+      : (t0 + tfMsOf(TF));
+    return { t0: t0, t1: t1 };
+  }
+
   /* 主图每根 -> 5m 分组，返回 {gStart, gCount, used}。
      ------------------------------------------------------------------
      ★★ 2026-11-15 重写：不再分「日线按日期 / 日内按区间」两条路。
@@ -10567,6 +10646,23 @@ footer{margin-top:14px;padding-top:10px}
     var m = mainBars.length;
     var gStart = new Uint32Array(m), gCount = new Uint32Array(m);
     var used = 0, i;
+
+    /* ★ 币安非 BTC/ETH 的美股合成日线：按每根自己的 [美东昨日16:00, 美东今日16:00)
+       显式切分（不依赖相邻 bound 外推，避免跨周末把 3 天的 5m 塞进一根）。
+       由于相邻窗口首尾相接且单调不减，用单调指针即可保证 gStart/gCount 连续。 */
+    if (isUsSynthDayWindow(marketHint)) {
+      var pos = 0, nSub = sub5m.length;
+      for (i = 0; i < m; i++) {
+        var w = subWindowOf(mainBars, i, marketHint);
+        while (pos < nSub && localMsOf(sub5m[pos].t) < w.t0) { pos++; }
+        var st = pos;
+        while (pos < nSub && localMsOf(sub5m[pos].t) < w.t1) { pos++; }
+        gStart[i] = st;
+        gCount[i] = pos - st;
+        used += (pos - st);
+      }
+      return { gStart: gStart, gCount: gCount, used: used, intraday: false };
+    }
 
     /* 每根的开始时刻；末根的右边界按"上一根步长"外推（日线=24h，周线=7d） */
     var bound = new Array(m + 1);
@@ -11056,9 +11152,8 @@ footer{margin-top:14px;padding-top:10px}
   function hasSubCover(mainBars, b, segs) {
     if (!segs.length || b < 0 || b >= mainBars.length) { return false; }
     var mk = window.__VIEWER_MARKET__;
-    var t0 = mainStartMs(mainBars, b, mk);
-    var t1 = (b + 1 < mainBars.length) ? mainStartMs(mainBars, b + 1, mk)
-      : (t0 + tfMsOf(TF));
+    var win = subWindowOf(mainBars, b, mk);
+    var t0 = win.t0, t1 = win.t1;
     if (!t0 || !t1 || t1 <= t0) { return false; }
     for (var i = segs.length - 1; i >= 0; i--) {
       var ms = localMsOf(segs[i].t);
@@ -11105,10 +11200,8 @@ footer{margin-top:14px;padding-top:10px}
       if (!validBar || hasSubCover(mainBars, b, SUB_CACHE.segs)) {
         return SUB_CACHE.segs;
       }
-      var t0 = mainStartMs(mainBars, b, window.__VIEWER_MARKET__);
-      var t1 = (b + 1 < mainBars.length)
-        ? mainStartMs(mainBars, b + 1, window.__VIEWER_MARKET__)
-        : (t0 + tfMsOf(TF));
+      var win = subWindowOf(mainBars, b, window.__VIEWER_MARKET__);
+      var t0 = win.t0, t1 = win.t1;
       if (!t0 || !t1 || t1 <= t0) { return SUB_CACHE.segs; }
       return fetchSubBinanceRange(symbol, t0, t1).then(function (arr2) {
         if (!arr2.length) {
