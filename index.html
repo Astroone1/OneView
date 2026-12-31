@@ -9566,23 +9566,15 @@ footer{margin-top:14px;padding-top:10px}
          ★★ 2026-10-18 按用户要求【删掉 official 字段】：
             官方地址在本机 DNS 被污染、根本连不上，留着只会让人
             误以为"切过去就能用"。
-         ★★ 2026-12-31 换源（用户给的入口）：
-             https://www.usnbweb.io/zh-CN/futures/BTCUSDT
-            注意：这个站【不能直接 HTTP fetch /fapi/...】——
-            服务端会返回 Security Check HTML，由 Service Worker（/w.js）
-            接管页面后把请求塞进 WebSocket 隧道 wss://www.usnbweb.io/c 转发。
-            所以本源的请求全部由下方 fetchJson() 自动改走 USNB 隧道客户端
-            （usnbFetchJson），路径、参数、返回 JSON 仍与官方 fapi 完全一致。
-            实测（2026-12-31）：
-            · 任意 WS Origin（含 file:// 的 null、http://127.0.0.1）均放行
-            · 响应带 X-Mbx-Used-Weight-1m，确认是币安官方透传
-            · continuousKlines 单页上限 1500（limit=2000 回 400），
-              endTime / startTime 翻页正常
-            · 部分响应压缩（compressed:true + gzip 字节），用
-              DecompressionStream('gzip') 解压后 JSON.parse */
-      mirror: 'https://www.usnbweb.io',
-      tunnelHost: 'www.usnbweb.io',
-      viaTunnel: true,
+         ★★ 2026-12-31 晚切回裸 HTTP 镜像 icnguxncf.com：
+            日间曾临时换到 usnbweb.io（它的 HTTP 被 Security Check 拦截，
+            需走 WebSocket 隧道，频繁掉线不稳定）；现确认 icnguxncf.com
+            已恢复裸 HTTP 反代，实测（22:45）：
+            · GET /fapi/v1/... 直接返回 application/json，带 X-Mbx-Used-Weight-1m
+            · CORS `Access-Control-Allow-Origin: *`（file:// 可直接 fetch）
+            · BTC 1500 根 6h 约 0.99s，TradFi（AAPLUSDT）与合约清单均正常
+            · continuousKlines 单页上限 1500（limit=2000 回 400） */
+      mirror: 'https://www.icnguxncf.com',
       /* ★ 2026-12-04 换用连续合约 K 线（用户要求）。
          为什么不是 /fapi/v1/klines：
            klines 是「单个合约的原始成交价」——
@@ -9806,312 +9798,6 @@ footer{margin-top:14px;padding-top:10px}
       }
       return resolveBinanceContractType(symbol).then(function () {
         return fetchJson(binanceKlineUrl(symbol, interval, limit, extra), 20000);
-      });
-    });
-  }
-
-  /* ==================================================================
-     usnbweb.io 隧道客户端（2026-12-31 新增，币安专用）
-     ==================================================================
-     ★ 为什么需要它：
-        usnbweb.io 直连 HTTP 会被 Security Check 页面拦住（HTTP 200 但内容是
-        <!DOCTYPE html>...Security Check），官方做法是在页面里注册 Service
-        Worker（/w.js），由 SW 连 wss://<host>/c 建立多路复用隧道，再把
-        /fapi/... 请求打包成帧发过去，上游真实响应由隧道服务端代取。
-        本地看盘器是独立页面（file:// 或 127.0.0.1），没有它的 SW，
-        但【隧道本身就是 WebSocket】，不受 CORS 限制（实测 Origin=null 和
-        http://127.0.0.1 都能连），所以浏览器原生 WebSocket 就能直连隧道。
-
-     ★ 帧协议（严格按该站 /w.js 的 de / je / 收包分支实现）：
-        1. 连接：wss://<tunnelHost>/c?cid=<uuid>&bch=3&stream=1
-        2. 发送请求（二进制 ArrayBuffer）：
-             [0..3]  uint32 BE：JSON 头的字节长度 n
-             [4..4+n] JSON 头（UTF-8）：
-               { id: uuid, method: 'GET', path: '/fapi/...?...', host: 'www',
-                 followRedirects: true, headers: { accept, origin, referer, ... } }
-        3. 接收（跳过文本心跳帧；二进制第 4 字节起的 uint32 BE 为 0 的是
-           子通道控制帧，也与本 HTTP 隧道无关，跳过）：
-             [0..3]  uint32 BE = s（s > 0 为 JSON 元信息长度）
-             [4..4+s] JSON：
-               · 普通整包响应：{ id, status, headers, compressed }
-                 后面紧跟 body 字节（compressed=true 时是 gzip，需解压）
-               · 流式响应（服务端有时按 head/data/end 分帧发）：
-                 带 frame 字段：'head'（status/headers）、'data'（后续字节）、
-                 'end'（本 id 结束，拼包后按 status/compressed 处理）
-        4. 心跳：每 10s 发文本 '{"type":"ping","ts":...}'，服务端回 '{"type":"pong"}'。
-
-     ★ 连接策略：单条 WS 多路复用所有请求（id 区分），连接断开时立即拒绝
-       所有在飞请求并清空连接，下一次请求自动重连，不在坏连接上死等。 */
-  var USNB = {
-    ws: null,
-    readyPromise: null,
-    pending: {},            /* id -> { timer, ok, fail } */
-    streams: {},            /* id -> { chunks, meta, timer, ok, fail } */
-    lastDataAt: 0,
-    heartbeatTimer: null,
-    textEncoder: null,
-    textDecoder: null
-  };
-
-  function usnbUuid() {
-    try {
-      if (window.crypto && typeof window.crypto.randomUUID === 'function') {
-        return window.crypto.randomUUID();
-      }
-    } catch (e) { }
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
-      var r = Math.random() * 16 | 0;
-      var v = (c === 'x') ? r : (r & 0x3 | 0x8);
-      return v.toString(16);
-    });
-  }
-
-  function usnbEnc() {
-    if (!USNB.textEncoder) { USNB.textEncoder = new TextEncoder(); }
-    return USNB.textEncoder;
-  }
-
-  function usnbDec(u8) {
-    if (!USNB.textDecoder) { USNB.textDecoder = new TextDecoder(); }
-    return USNB.textDecoder.decode(u8);
-  }
-
-  function usnbGunzip(u8) {
-    if (typeof DecompressionStream !== 'function') {
-      return Promise.reject(new Error('当前浏览器不支持解压币安压缩响应'));
-    }
-    var ds = new DecompressionStream('gzip');
-    var stream = new Blob([u8]).stream().pipeThrough(ds);
-    return new Response(stream).arrayBuffer().then(function (buf) {
-      return new Uint8Array(buf);
-    });
-  }
-
-  function usnbStopHeartbeat() {
-    if (USNB.heartbeatTimer) {
-      clearInterval(USNB.heartbeatTimer);
-      USNB.heartbeatTimer = null;
-    }
-  }
-
-  /* 连接断开 / 出错：把所有在飞的请求一次性拒绝，下次请求自动重连 */
-  function usnbDropAll(reason) {
-    usnbStopHeartbeat();
-    var err = new Error(reason || '币安隧道连接断开');
-    var k, p;
-    for (k in USNB.pending) {
-      p = USNB.pending[k];
-      clearTimeout(p.timer);
-      try { p.fail(err); } catch (e) { }
-    }
-    USNB.pending = {};
-    for (k in USNB.streams) {
-      p = USNB.streams[k];
-      clearTimeout(p.timer);
-      try { p.fail(err); } catch (e) { }
-    }
-    USNB.streams = {};
-    USNB.ws = null;
-    USNB.readyPromise = null;
-  }
-
-  /* 把完整响应（状态码 + 解压后的字节）转成 JSON；非 2xx 抛 'HTTP <code>' */
-  function usnbToJson(status, compressed, bytes) {
-    var p = (compressed && bytes.length)
-      ? usnbGunzip(bytes)
-      : Promise.resolve(bytes);
-    return p.then(function (b) {
-      var txt = usnbDec(b);
-      if (status < 200 || status >= 300) {
-        /* 保持 'HTTP 400...' 前缀：fetchBinanceKlineJson 靠它触发
-           contractType 自动纠正重试，不能改格式。 */
-        throw new Error('HTTP ' + status + '：' + txt.slice(0, 120));
-      }
-      try { return JSON.parse(txt); }
-      catch (e) { throw new Error('币安源返回非 JSON'); }
-    });
-  }
-
-  function usnbConnect(timeout) {
-    if (USNB.ws && USNB.ws.readyState === 1 && USNB.readyPromise) {
-      return USNB.readyPromise;
-    }
-    if (USNB.readyPromise) { return USNB.readyPromise; }
-
-    var cfg = CRYPTO_SRC.binance;
-    var ms = timeout || 12000;
-    USNB.readyPromise = new Promise(function (resolve, reject) {
-      var url = 'wss://' + cfg.tunnelHost + '/c?cid='
-        + encodeURIComponent(usnbUuid()) + '&bch=3&stream=1';
-      var ws;
-      try { ws = new WebSocket(url); }
-      catch (e) { USNB.readyPromise = null; reject(new Error('币安隧道创建失败')); return; }
-      ws.binaryType = 'arraybuffer';
-      USNB.ws = ws;
-      USNB.lastDataAt = Date.now();
-      var settled = false;
-
-      var openTimer = setTimeout(function () {
-        if (settled) { return; }
-        settled = true;
-        try { ws.close(); } catch (e) { }
-        usnbDropAll('币安隧道连接超时');
-        reject(new Error('币安隧道连接超时'));
-      }, ms);
-
-      ws.onopen = function () {
-        if (settled) { try { ws.close(); } catch (e) { } return; }
-        settled = true;
-        clearTimeout(openTimer);
-        USNB.lastDataAt = Date.now();
-        usnbStopHeartbeat();
-        USNB.heartbeatTimer = setInterval(function () {
-          if (!USNB.ws || USNB.ws.readyState !== 1) { return; }
-          /* 60 秒没有任何数据（含 pong）说明连接僵死，主动断开重连 */
-          if (Date.now() - USNB.lastDataAt > 60000) {
-            try { USNB.ws.close(4000, 'stale'); } catch (e) { }
-            return;
-          }
-          try { USNB.ws.send(JSON.stringify({ type: 'ping', ts: Date.now() })); }
-          catch (e) { }
-        }, 10000);
-        resolve();
-      };
-
-      ws.onmessage = function (ev) {
-        USNB.lastDataAt = Date.now();
-        if (typeof ev.data === 'string') { return; }   /* sw_version / pong / ticket 等 */
-        var buf = ev.data;
-        if (!buf || buf.byteLength < 4) { return; }
-        var s = new DataView(buf).getUint32(0, false);
-        if (s === 0 || 4 + s > buf.byteLength) { return; }  /* 子通道控制帧或残帧 */
-        var f;
-        try { f = JSON.parse(usnbDec(new Uint8Array(buf, 4, s))); }
-        catch (e) { return; }
-        var body = new Uint8Array(buf, 4 + s, buf.byteLength - 4 - s);
-
-        if (f.frame) {
-          var st = USNB.streams[f.id];
-          if (!st) { return; }
-          if (f.frame === 'head') {
-            st.meta = f;
-          } else if (f.frame === 'data') {
-            st.chunks.push(body);
-          } else if (f.frame === 'end') {
-            delete USNB.streams[f.id];
-            clearTimeout(st.timer);
-            var total = 0, i;
-            for (i = 0; i < st.chunks.length; i++) { total += st.chunks[i].length; }
-            var all = new Uint8Array(total), off = 0;
-            for (i = 0; i < st.chunks.length; i++) {
-              all.set(st.chunks[i], off);
-              off += st.chunks[i].length;
-            }
-            var meta = st.meta || {};
-            usnbToJson(meta.status || 200, !!meta.compressed, all).then(st.ok, st.fail);
-          } else if (f.frame === 'error') {
-            delete USNB.streams[f.id];
-            clearTimeout(st.timer);
-            st.fail(new Error('币安隧道流错误'));
-          }
-          return;
-        }
-
-        var p = USNB.pending[f.id];
-        if (!p) { return; }
-        delete USNB.pending[f.id];
-        clearTimeout(p.timer);
-        usnbToJson(f.status || 0, !!f.compressed, body).then(p.ok, p.fail);
-      };
-
-      ws.onerror = function () {
-        if (settled) { return; }
-        settled = true;
-        clearTimeout(openTimer);
-        usnbDropAll('连不上币安源隧道');
-        reject(new Error('连不上币安源隧道'));
-      };
-
-      ws.onclose = function () {
-        if (!settled) {
-          settled = true;
-          clearTimeout(openTimer);
-          usnbDropAll('币安隧道握手失败');
-          reject(new Error('币安隧道握手失败'));
-        } else if (USNB.ws === ws) {
-          usnbDropAll('币安隧道连接断开');
-        }
-      };
-    });
-    /* 若握手失败，确保下一次能重新发起连接 */
-    USNB.readyPromise.catch(function () {
-      USNB.readyPromise = null;
-    });
-    return USNB.readyPromise;
-  }
-
-  /* 走隧道请求币安 fapi：pathQuery 形如 '/fapi/v1/continuousKlines?...' */
-  function usnbFetchJson(pathQuery, timeout) {
-    var cfg = CRYPTO_SRC.binance;
-    var ms = timeout || 20000;
-    return usnbConnect(ms > 12000 ? 12000 : ms).then(function () {
-      return new Promise(function (resolve, reject) {
-        var ws = USNB.ws;
-        if (!ws || ws.readyState !== 1) {
-          reject(new Error('币安隧道未连接'));
-          return;
-        }
-        var id = usnbUuid();
-        var meta = {
-          id: id,
-          method: 'GET',
-          path: pathQuery,
-          host: 'www',
-          followRedirects: true,
-          headers: {
-            'accept': 'application/json, text/plain, */*',
-            'origin': 'https://' + cfg.tunnelHost,
-            'referer': 'https://' + cfg.tunnelHost + '/zh-CN/futures/BTCUSDT',
-            'accept-language': 'zh-CN,zh;q=0.9',
-            'sec-fetch-mode': 'cors',
-            'sec-fetch-dest': 'empty',
-            'sec-fetch-site': 'same-origin'
-          }
-        };
-        var h = usnbEnc().encode(JSON.stringify(meta));
-        var frame = new Uint8Array(4 + h.length);
-        new DataView(frame.buffer).setUint32(0, h.length, false);
-        frame.set(h, 4);
-
-        var timer = setTimeout(function () {
-          delete USNB.pending[id];
-          delete USNB.streams[id];
-          reject(new Error('币安源响应超时'));
-        }, ms);
-
-        var entry = { timer: timer, ok: resolve, fail: reject };
-        /* 服务端可能回整包（USNB.pending）也可能回流式帧（USNB.streams）。
-           两边同时登记同一个 id，先到的响应处理完会把两边的登记都清掉，
-           后到或重复的帧因为查不到 id 会被安全忽略。 */
-        USNB.pending[id] = entry;
-        USNB.streams[id] = {
-          chunks: [], meta: null, timer: timer,
-          ok: function (j) {
-            delete USNB.pending[id];
-            resolve(j);
-          },
-          fail: function (e) {
-            delete USNB.pending[id];
-            reject(e);
-          }
-        };
-        try { ws.send(frame); }
-        catch (e) {
-          clearTimeout(timer);
-          delete USNB.pending[id];
-          delete USNB.streams[id];
-          reject(new Error('币安隧道发送失败'));
-        }
       });
     });
   }
@@ -11952,15 +11638,6 @@ footer{margin-top:14px;padding-top:10px}
   }
 
   function fetchJson(url, timeout) {
-    /* ★ 2026-12-31：币安源换成 usnbweb.io 后，它的 HTTP 直连返回的是
-       Security Check HTML（需要 Service Worker），所以所有发往币安 mirror
-       的 /fapi 请求统一在这里改走 wss://<tunnelHost>/c 隧道。
-       欧易（btnzngutdor.com）仍是普通 HTTPS fetch，不受影响。 */
-    var bcfg = CRYPTO_SRC.binance;
-    if (bcfg.viaTunnel && bcfg.mirror
-        && String(url).indexOf(bcfg.mirror + '/') === 0) {
-      return usnbFetchJson(String(url).slice(bcfg.mirror.length), timeout);
-    }
     var ctl = null, timer = null;
     var opt = { cache: 'no-store' };
     try {
@@ -12046,12 +11723,12 @@ footer{margin-top:14px;padding-top:10px}
 
       function tryCrypto() {
         return fn(code, tf).then(function (bs) {
-          usedSource = (cx.ex === 'binance') ? 'USNB' : (cfgn.label + '(镜像)');
+          usedSource = cfgn.label + '(镜像)';
           MARKET = mk;
           return bs;
         });
       }
-      tryCrypto.label = cfgn.label + (cx.ex === 'binance' ? 'usnbweb' : '镜像');
+      tryCrypto.label = cfgn.label + '镜像';
 
       function chainCrypto(fns, i) {
         if (i >= fns.length) {
@@ -12264,8 +11941,7 @@ footer{margin-top:14px;padding-top:10px}
          ★ 'CAPSULE' 是统一兜底，五个市场共用。 */
       var SRC_LABEL = { 'SINA-JSONP': '新浪直连',
                         'EM': '东财', 'THS': '同花顺',
-                        'CAPSULE': 'OneView 胶囊',
-                        'USNB': 'usnbweb' };
+                        'CAPSULE': 'OneView 胶囊' };
       var srcLabel = SRC_LABEL[usedSource] || usedSource || '未知';
       /* ★ 把【数据源类别】挂到 window，供顶栏决定周期列表（2026-10-18）。
          前端只读它，不再做任何名称/下拉推断。 */
@@ -12343,7 +12019,7 @@ footer{margin-top:14px;padding-top:10px}
 
       /* 按数据源决定怎么往前取。只有加密两个镜像支持（接口有 endTime/after），
          新浪系（A股/期货/美股）一次就是全历史，没有"更早"可翻。 */
-      if (usedSource && (usedSource.indexOf('镜像') >= 0 || usedSource === 'USNB')) {
+      if (usedSource && usedSource.indexOf('镜像') >= 0) {
         var cxo = cryptoOf(CODE);
         if (cxo && cxo.ex === 'binance') {
           olderFn = function (oldestT) {
@@ -12575,8 +12251,7 @@ footer{margin-top:14px;padding-top:10px}
          ★ 后台标签页不取，切回来立即补一次。
          ★ A股/期货/美股的源只给到上一交易日，没有实时可取，不做。 */
       (function setupLive() {
-        if (!usedSource
-            || (usedSource.indexOf('镜像') < 0 && usedSource !== 'USNB')) { return; }
+        if (!usedSource || usedSource.indexOf('镜像') < 0) { return; }
         var cxl = cryptoOf(CODE);
         if (!cxl || (cxl.ex !== 'binance' && cxl.ex !== 'okx')) { return; }
         /* ★★ 2026-12-09：非 BTC/ETH 的日线也能实时更新了。
