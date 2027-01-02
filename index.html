@@ -5530,6 +5530,16 @@ footer{margin-top:14px;padding-top:10px}
     var tag = document.getElementById('dc-selbar-tag');
     if (tag) { tag.textContent = TYPE_CN[d.type] || '图元'; }
 
+    /* ★ 2027-01-02 修「连续画 FIB 锁按钮误显示锁定态」：
+       每次刷新浮栏都按当前选中图元真实的 d.locked 对齐锁按钮样式，
+       避免沿用上一个已锁定图元留在 DOM 上的 .on 黑底样式。 */
+    var lockBtn = document.getElementById('dc-sel-lock');
+    if (lockBtn) {
+      lockBtn.classList.toggle('on', !!d.locked);
+      lockBtn.title = d.locked ? '已锁定（点击解锁）'
+                              : '锁定（锁定后仍可选中，但不能拖动/拉伸）';
+    }
+
     bar.classList.add('show');
 
     var wrapW = L.padL + L.plotW, wrapH = L.H;
@@ -8086,8 +8096,14 @@ footer{margin-top:14px;padding-top:10px}
     })(vi);
   }
 
-  /* 选中变化时，若弹窗开着就同步坐标 */
+  /* 选中变化时，若弹窗开着就同步坐标。
+     ★ 必须链式保留前一个回调（锁按钮 syncLockBtn 等挂在前面的回调里），
+        不能直接覆盖 C.onSelectionChange。 */
+  var _prevCoordSelCb = C.onSelectionChange;
   C.onSelectionChange = function (info) {
+    if (typeof _prevCoordSelCb === 'function') {
+      try { _prevCoordSelCb(info); } catch (e) { }
+    }
     if ($('#dc-modal').classList.contains('show') && info.isFib) {
       editingIdx = info.idx;
       renderCoords();
